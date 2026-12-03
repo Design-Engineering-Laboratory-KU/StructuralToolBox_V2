@@ -214,6 +214,9 @@ def _join_dat_lines(lines: List[str]) -> str:
 def _sync_project_seismic_dlod_lines(lines: List[str], project: ProjectDefinition, dat_path: str) -> List[str]:
     if not project.load_conditions.floor_loads:
         return lines
+    if project.load_conditions.seismic.is_direct_dat:
+        # The .dat holds the seismic loads itself; Ai-distribution DLOD would double them.
+        return lines
     input_text = _join_dat_lines(lines)
     validate_dat_text(input_text)
     mdl = parse_input(input_text.splitlines())

@@ -94,10 +94,7 @@ class TestGuiReportApi(unittest.TestCase):
         self.assertIn("壁量", view.text)
 
     def test_wall_quantity_pdf(self):
-        from stb_reports.pdf import find_pdf_browser
-
-        if find_pdf_browser() is None:
-            self.skipTest("no Edge/Chrome for PDF export")
+        # The calculation-book layout (reportlab); no browser needed.
         for ext in (".dat", ".project.json"):
             shutil.copy(_data_path(_WALL_SAMPLE + ext), os.path.join(self.tmp, _WALL_SAMPLE + ext))
         project = os.path.join(self.tmp, _WALL_SAMPLE + ".project.json")

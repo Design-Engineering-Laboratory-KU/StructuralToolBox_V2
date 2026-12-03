@@ -85,7 +85,65 @@ class TestWallQuantityReport(unittest.TestCase):
                 self.assertIn("<svg", fh.read())
 
 
+class TestWallQuantityPdf(unittest.TestCase):
+    """The PDF has the same layout as the structural calculation book (stb report)."""
+
+    def setUp(self):
+        self.mdl, self.project = _sample()
+        self.report = build_wall_quantity_report(self.mdl, self.project, generated_at=datetime(2026, 11, 6),
+                                                 program_version="9.9.9")
+
+    def test_blocks_become_chapters_tables_and_figures(self):
+        from stb_reports.calc_book.document import Figure, Heading, Table
+        from stb_reports.wall_quantity_pdf import build_wall_quantity_document
+
+        doc = build_wall_quantity_document(self.mdl, self.project, self.report, program_version="9.9.9")
+        self.assertTrue(doc.title.endswith("壁量計算書"))
+        self.assertEqual(doc.program, "Structural Toolbox  Ver.9.9.9")
+        self.assertEqual(doc.generated_at, "2026/11/06 00:00:00")
+        self.assertNotEqual(doc.input_id, "-")
+        self.assertEqual([f.label for f in doc.cover_fields][:2], ["プログラムの名称", "設計者"])
+        chapters = [b.text for b in doc.blocks if isinstance(b, Heading) and b.level == 1]
+        self.assertEqual(chapters[0], "§１．建築物の概要")
+        self.assertEqual(chapters[1], "§２．準拠基準・適用範囲")
+        self.assertIn("§６．壁量判定（表3-12）", chapters)
+        self.assertEqual(chapters[-1], "§１０．注意事項・警告")
+        sections = [b.text for b in doc.blocks if isinstance(b, Heading) and b.level == 2]
+        self.assertEqual(sections[0], "1.1 総合判定")
+        self.assertIn("3.1 単位荷重", sections)
+        self.assertEqual(sum(isinstance(b, Figure) for b in doc.blocks), 4)
+        self.assertTrue(any(isinstance(b, Table) for b in doc.blocks))
+
+    def test_write_pdf_with_outline_and_figures(self):
+        from pypdf import PdfReader
+        from stb_reports.wall_quantity_pdf import write_wall_quantity_pdf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "out", "wall.pdf")
+            pages = write_wall_quantity_pdf(path, self.mdl, self.project, self.report, program_version="9.9.9")
+            reader = PdfReader(path)
+            self.assertEqual(len(reader.pages), pages + 2)   # cover + 目次
+            titles = [o.title for o in reader.outline if not isinstance(o, list)]
+            self.assertEqual(titles[0], "§１．建築物の概要")
+            text = "".join(p.extract_text() for p in reader.pages)
+            self.assertIn("Structural Toolbox  Ver.9.9.9", text)
+            self.assertIn("入力データID", text)
+            self.assertIn("耐力壁配置図", text)
+            self.assertNotIn("HTML版に掲載", text)
+
+
 class TestWallCalcCli(unittest.TestCase):
+
+    def test_wallcalc_pdf_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "wall.pdf")
+            proc = subprocess.run(
+                [sys.executable, "-m", "stb_cli", "wallcalc", SAMPLE_PROJECT, "-o", out],
+                cwd=_STB_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            with open(out, "rb") as fh:
+                self.assertEqual(fh.read(5), b"%PDF-")
 
     def test_wallcalc_command(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -637,32 +637,73 @@ def _max_reaction(mdl):
 
 def _render_load_condition_section(mdl, project: ProjectDefinition):
     seismic = project.load_conditions.seismic
+    result, reason = None, ""
     try:
         from stb_project import resolve_seismic_c0_z
         resolve_seismic_c0_z(seismic)
     except ValueError:
-        return [
-            "## 4. 荷重条件",
-            "",
-            "- 地震力 Ai 分布: project.load_conditions.seismic が未設定のため省略",
-        ]
+        reason = "project.load_conditions.seismic が未設定のため省略"
+    if not reason:
+        from stb_loads import compute_seismic_distribution
 
-    from stb_loads import compute_seismic_distribution
+        try:
+            result = compute_seismic_distribution(mdl, project)
+        except ValueError as ex:
+            reason = str(ex)
+
+    if reason and not seismic.is_direct_dat and not seismic.directions:
+        return ["## 4. 荷重条件", "", "- 地震力 Ai 分布: " + reason]
+
+    from stb_loads import applied_seismic as aps
     from stb_loads.format import render_seismic_markdown
 
-    try:
-        result = compute_seismic_distribution(mdl, project)
-    except ValueError as ex:
-        return [
-            "## 4. 荷重条件",
-            "",
-            "- 地震力 Ai 分布: " + str(ex),
-        ]
-
+    applied, _warnings = aps.summarize_applied_seismic_loads(mdl, project)
     lines = ["## 4. 荷重条件", ""]
-    report_body = render_seismic_markdown(result, project).splitlines()
-    for line in report_body[2:]:
-        lines.append(line)
+    if seismic.is_direct_dat:
+        lines.extend([aps.direct_dat_sentence(applied), ""])
+        if seismic.note:
+            lines.extend([seismic.note, ""])
+        lines.extend(_seismic_design_value_lines(seismic))
+        lines.extend(_applied_seismic_lines(applied))
+        if result is not None:
+            lines.extend([aps.reference_text(result), ""])
+        return lines
+
+    if result is not None:
+        lines.extend(render_seismic_markdown(result, project).splitlines()[2:])
+    else:
+        lines.extend(["- 地震力 Ai 分布: " + reason, ""])
+    if seismic.note:
+        lines.extend(["", seismic.note])
+    lines.extend([""] + _seismic_design_value_lines(seismic))
+    mismatch = aps.mismatch_text(result, applied)
+    if mismatch:
+        lines.extend([mismatch, ""])
+    lines.extend(_applied_seismic_lines(applied))
+    return lines
+
+
+def _seismic_design_value_lines(seismic):
+    from stb_loads import applied_seismic as aps
+
+    table = aps.design_value_table(seismic)
+    if table is None:
+        return []
+    return ["### " + aps.DESIGN_TABLE_TITLE, ""] + _md_table(*table) + [""]
+
+
+def _applied_seismic_lines(applied):
+    from stb_loads import applied_seismic as aps
+
+    if not applied:
+        return [aps.NO_CASES_TEXT, ""]
+    return (["### " + aps.APPLIED_TABLE_TITLE, ""] + _md_table(*aps.applied_table(applied))
+            + ["", aps.APPLIED_TABLE_NOTE, ""])
+
+
+def _md_table(headers, rows):
+    lines = ["| " + " | ".join(_md(h) for h in headers) + " |", "|" + "|".join("---" for _h in headers) + "|"]
+    lines.extend("| " + " | ".join(_md(c) for c in row) + " |" for row in rows)
     return lines
 
 

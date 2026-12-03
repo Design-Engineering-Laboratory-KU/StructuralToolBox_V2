@@ -34,6 +34,7 @@ from stb_project.schema import (
     LoadConditionSettings,
     LoadCombinationSettings,
     RoughnessParams,
+    SeismicDesignValue,
     SeismicDirectionSettings,
     SeismicLoadSettings,
     SeismicMassEntry,

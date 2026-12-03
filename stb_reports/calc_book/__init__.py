@@ -21,7 +21,7 @@ class CalcBook:
 
 def build_document(ctx: ReportContext) -> CalcDocument:
     b = ctx.project.building
-    program = "Structural Toolbox  Ver." + (ctx.program_version or "-")
+    program = program_label(ctx.program_version)
     blocks = []
     blocks.extend(general.chapter_general(ctx, figures))
     blocks.extend(general.chapter_policy(ctx))
@@ -41,14 +41,27 @@ def build_document(ctx: ReportContext) -> CalcDocument:
         generated_at=ctx.generated_at.strftime("%Y/%m/%d %H:%M:%S"),
         input_id=ctx.input_id,
         designer=b.designer.name,
-        cover_fields=(
-            CoverField("プログラムの名称", "Structural Toolbox Ver." + (ctx.program_version or "-")),
-            CoverField("設計者", b.designer.name or ""),
-            CoverField("資格", b.designer.qualification or ""),
-            CoverField("登録番号", b.designer.license_number or ""),
-            CoverField("連絡先", b.designer.contact or ""),
-        ),
+        cover_fields=cover_fields(b, ctx.program_version),
         blocks=tuple(blocks),
+    )
+
+
+def program_label(program_version):
+    """Header text of every page: ``Structural Toolbox  Ver.x``."""
+
+    return "Structural Toolbox  Ver." + (program_version or "-")
+
+
+def cover_fields(building, program_version):
+    """The cover's program / designer fields, shared by every calculation book."""
+
+    d = building.designer
+    return (
+        CoverField("プログラムの名称", "Structural Toolbox Ver." + (program_version or "-")),
+        CoverField("設計者", d.name or ""),
+        CoverField("資格", d.qualification or ""),
+        CoverField("登録番号", d.license_number or ""),
+        CoverField("連絡先", d.contact or ""),
     )
 
 

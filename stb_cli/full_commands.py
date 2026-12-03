@@ -54,6 +54,11 @@ def cmd_loads_seismic(args):
             if not markdown.endswith("\n"):
                 sys.stdout.write("\n")
         if args.write_dat:
+            if project.load_conditions.seismic.is_direct_dat:
+                raise ValueError(
+                    "load_conditions.seismic.method is direct_dat: the .dat already holds the seismic loads,"
+                    " so Ai-distribution DLOD is not written."
+                )
             apply_seismic_to_dat(dat_path, dloads)
             if args.verbose:
                 print("Updated: " + dat_path)
@@ -274,7 +279,7 @@ def register(sub, common):
     p_wall.add_argument(
         "-o", "--output",
         required=True,
-        help="Output report file (.html, .md or .pdf; PDF uses Edge/Chrome)",
+        help="Output report file (.html, .md or .pdf; PDF has the calculation-book layout)",
     )
     p_wall.add_argument(
         "--format",

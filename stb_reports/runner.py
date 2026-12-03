@@ -150,5 +150,11 @@ def generate_wall_quantity_report(
     mdl = _read_model(dat_path)
     report = build_wall_quantity_report(mdl, project, program_version=program_version)
     fmt = output_format or report_format_for_path(output_path) or "html"
+    if fmt == "pdf":
+        # Same calculation-book layout as ``stb report`` (reportlab), not the HTML printed.
+        from stb_reports.wall_quantity_pdf import write_wall_quantity_pdf
+
+        write_wall_quantity_pdf(output_path, mdl, project, report, program_version=program_version)
+        return report, project, dat_path
     _write_report(output_path, fmt, report.markdown, report.html, newline="\n")
     return report, project, dat_path

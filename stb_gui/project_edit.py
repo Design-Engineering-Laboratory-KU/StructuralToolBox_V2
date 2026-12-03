@@ -13,6 +13,7 @@ from stb_project.schema import (
     ALLOWED_REPORT_FORMATS,
     ALLOWED_REPORT_MODES,
     ALLOWED_ROUGHNESS_CATEGORIES,
+    ALLOWED_SEISMIC_METHODS,
     ALLOWED_SEISMIC_WEIGHT_ROLES,
     ALLOWED_WIND_DIAPHRAGM_INPUT_MODES,
     ALLOWED_WIND_DIRECTIONS,
@@ -139,6 +140,20 @@ def build_project_edit_form(project: ProjectDefinition) -> Dict[str, Any]:
             "id": "load_conditions",
             "title": "荷重条件",
             "fields": [
+                {
+                    "path": "load_conditions.seismic.method",
+                    "label": "地震力の与え方",
+                    "type": "select",
+                    "options": list(ALLOWED_SEISMIC_METHODS),
+                    "value": seismic.method,
+                    "hint": "direct_dat: .dat の地震用荷重ケースに直接入力（Ai 分布の DLOD は出力しない）",
+                },
+                {
+                    "path": "load_conditions.seismic.note",
+                    "label": "地震力の根拠（計算書に記載）",
+                    "type": "text",
+                    "value": seismic.note,
+                },
                 {
                     "path": "load_conditions.seismic.ci",
                     "label": "Ci (入力)",

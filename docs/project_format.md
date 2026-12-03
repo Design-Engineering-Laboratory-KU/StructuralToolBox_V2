@@ -327,6 +327,27 @@ Mass levels are defined per `project.json` **`load_conditions.seismic_masses`** 
 
 If `seismic_masses` is omitted, legacy **`base_mass_policy`** redistribution applies. **DLOD AREA pressures use story seismic force Fi** (`Fi = Qi - Q(i+1)`; top story `Fi = Qi`), not layer shear Qi directly. Seismic force output uses **`LNME` TYPE 6 (E)** load cases; axis hints come from LABEL (`EQX` → +X, `EQY` → +Y).
 
+### 地震力の与え方 (`method`・`note`・`design_values`)
+
+```json
+"seismic": {
+  "c0": 0.2, "z": 1.0,
+  "directions": [{ "name": "EQX", "axis": "x", "load_case": 4 }, { "name": "EQY", "axis": "y", "load_case": 5 }],
+  "method": "direct_dat",
+  "note": "重量は壁量計算と同じ値（W1 = 636 kN、W2 = 211 kN）とし、Ai は h = 6.3 m、T = 0.03h により求めた。",
+  "design_values": [
+    { "story": "2", "weight_kN": 211, "ai": 1.339, "shear_kN": 56.5 },
+    { "story": "1", "weight_kN": 636, "shear_kN": 127.2 }
+  ]
+}
+```
+
+- **`method`**: `ai_distribution`（既定。ツールが Ai 分布を求め、`stb loads seismic --write-dat` で DLOD を出力する）か `direct_dat`（地震用荷重ケースの荷重を `.dat` に直接入力している）。`direct_dat` では DLOD を出力しない（`--write-dat` はエラー、GUI の保存時の同期もしない）。
+- **`note`**: 地震力の根拠の文。計算書の「4.6 地震力」に載る。
+- **`design_values`**: 設計に用いた階ごとの Wi・Ai・Qi（いずれも省略可）。計算書に「設計用地震力（設計者の入力値）」の表として載る。解析には使わない。
+
+計算書の「4.6 地震力」には、`method` によらず、地震用荷重ケース（`directions`、なければ LNME TYPE 6）に実際に作用している水平荷重をレベル別に集計した表（Fi と上からの累計 ΣFi、合計 = Q1）を必ず載せる。`direct_dat` ではツールの Ai 分布は参考値の 1 行だけになり、`ai_distribution` でツールの Q1 と荷重ケースの合計が 0.5% 以上違うときは注意書きが出る。
+
 ## 木造部材の検定 (`design_checks.wood`)
 
 `materials` を1件以上設定すると、許容応力度計算で検定します。未設定のときは従来の簡易法

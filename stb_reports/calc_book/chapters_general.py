@@ -290,12 +290,80 @@ def _wind_section(ctx):
 
 
 def _seismic_section(ctx):
+    """4.6 地震力: the Ai distribution of the tool, and always the loads the analysis used.
+
+    With ``load_conditions.seismic.method == "direct_dat"`` the .dat holds the
+    seismic loads; the Ai distribution of the tool is then only quoted as a reference.
+    """
+
+    from stb_loads import applied_seismic as aps
     from stb_loads import compute_seismic_distribution, render_seismic_markdown
 
-    return _optional_report(
-        "4.6 地震力",
-        lambda: render_seismic_markdown(compute_seismic_distribution(ctx.mdl, ctx.project), ctx.project, mdl=ctx.mdl),
-    )
+    seismic = ctx.project.load_conditions.seismic
+    result, error = None, ""
+    try:
+        result = compute_seismic_distribution(ctx.mdl, ctx.project)
+    except (ValueError, KeyError) as ex:
+        error = str(ex)
+    applied, _warnings = aps.summarize_applied_seismic_loads(ctx.mdl, ctx.project)
+
+    blocks = [Heading(2, "4.6 地震力")]
+    if seismic.is_direct_dat:
+        blocks.append(Text(aps.direct_dat_sentence(applied)))
+        if seismic.note:
+            blocks.append(Text(seismic.note))
+        blocks.extend(_design_value_blocks(seismic))
+        blocks.extend(_applied_seismic_blocks(ctx, applied))
+        if result is not None:
+            blocks.append(Text(aps.reference_text(result), size=7.0))
+        return blocks
+
+    if result is not None:
+        blocks.extend(markdown_blocks(render_seismic_markdown(result, ctx.project, mdl=ctx.mdl)))
+    else:
+        blocks.append(Text("算定条件が設定されていないため Ai 分布は省略する。（" + error + "）", size=7.5))
+    if seismic.note:
+        blocks.append(Text(seismic.note))
+    blocks.extend(_design_value_blocks(seismic))
+    mismatch = aps.mismatch_text(result, applied)
+    if mismatch:
+        blocks.append(Text(mismatch, size=7.5, bold=True))
+    blocks.extend(_applied_seismic_blocks(ctx, applied))
+    return blocks
+
+
+def _design_value_blocks(seismic):
+    from stb_loads import applied_seismic as aps
+
+    table = aps.design_value_table(seismic)
+    if table is None:
+        return []
+    headers, rows = table
+    return [Table(
+        columns=tuple(Column(h) for h in headers),
+        rows=tuple(tuple(r) for r in rows),
+        title=aps.DESIGN_TABLE_TITLE,
+        width_ratio=0.6,
+    )]
+
+
+def _applied_seismic_blocks(ctx, applied):
+    from stb_loads import applied_seismic as aps
+
+    if not applied:
+        return [Text(aps.NO_CASES_TEXT, size=7.5)]
+
+    def level_name(z):
+        name = ctx.naming.level(z)
+        return "" if name.startswith("z=") else name
+
+    headers, rows = aps.applied_table(applied, level_name)
+    return [Table(
+        columns=tuple(Column(h.replace(" Fi", "\nFi").replace(" ΣFi", "\nΣFi")) for h in headers),
+        rows=tuple(tuple(r) for r in rows),
+        title=aps.APPLIED_TABLE_TITLE,
+        note=aps.APPLIED_TABLE_NOTE,
+    )]
 
 
 _WALL_MODEL_NAMES = {

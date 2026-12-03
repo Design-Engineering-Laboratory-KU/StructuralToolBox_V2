@@ -21,6 +21,11 @@ ALLOWED_MEMBER_KINDS = (
 ALLOWED_REPORT_MODES = ("practice", "education", "debug")
 ALLOWED_REPORT_FORMATS = ("markdown", "html", "pdf")
 ALLOWED_SEISMIC_AXES = ("x", "y")
+# ai_distribution: the tool distributes Ai forces as DLOD (stb loads seismic).
+# direct_dat: the .dat already holds the seismic loads of the direction load cases.
+SEISMIC_METHOD_AI_DISTRIBUTION = "ai_distribution"
+SEISMIC_METHOD_DIRECT_DAT = "direct_dat"
+ALLOWED_SEISMIC_METHODS = (SEISMIC_METHOD_AI_DISTRIBUTION, SEISMIC_METHOD_DIRECT_DAT)
 DEFAULT_SEISMIC_RT = 1.0
 DEFAULT_SEISMIC_TC = 0.6
 DEFAULT_SEISMIC_STEEL_RATIO_ALPHA = 0.0
@@ -560,6 +565,16 @@ class SeismicWeightLoadCaseSettings:
 
 
 @dataclass(frozen=True)
+class SeismicDesignValue:
+    """Design seismic values of one story, as the designer used them (shown in the report only)."""
+
+    story: str
+    weight_kN: Optional[float] = None
+    ai: Optional[float] = None
+    shear_kN: Optional[float] = None
+
+
+@dataclass(frozen=True)
 class SeismicLoadSettings:
     ci: float = 0.0
     c0: Optional[float] = None
@@ -577,6 +592,13 @@ class SeismicLoadSettings:
     live_load_factor: float = 0.0
     weight_load_cases: Tuple[SeismicWeightLoadCaseSettings, ...] = ()
     directions: Tuple[SeismicDirectionSettings, ...] = ()
+    method: str = SEISMIC_METHOD_AI_DISTRIBUTION
+    note: str = ""
+    design_values: Tuple[SeismicDesignValue, ...] = ()
+
+    @property
+    def is_direct_dat(self) -> bool:
+        return self.method == SEISMIC_METHOD_DIRECT_DAT
 
 
 def resolve_seismic_c0_z(seismic: SeismicLoadSettings):
@@ -1078,6 +1100,9 @@ def _seismic_settings_to_dict(seismic: SeismicLoadSettings):
         and seismic.live_load_factor == 0.0
         and not seismic.weight_load_cases
         and not seismic.directions
+        and seismic.method == SEISMIC_METHOD_AI_DISTRIBUTION
+        and not seismic.note
+        and not seismic.design_values
     ):
         return {}
 
@@ -1125,6 +1150,17 @@ def _seismic_settings_to_dict(seismic: SeismicLoadSettings):
         out["base_elevation"] = seismic.base_elevation
     if seismic.base_mass_policy != DEFAULT_BASE_MASS_POLICY:
         out["base_mass_policy"] = seismic.base_mass_policy
+    if seismic.method != SEISMIC_METHOD_AI_DISTRIBUTION:
+        out["method"] = seismic.method
+    if seismic.note:
+        out["note"] = seismic.note
+    if seismic.design_values:
+        out["design_values"] = [
+            {key: value for key, value in (
+                ("story", v.story), ("weight_kN", v.weight_kN), ("ai", v.ai), ("shear_kN", v.shear_kN),
+            ) if value is not None}
+            for v in seismic.design_values
+        ]
     return out
 
 
@@ -1693,9 +1729,21 @@ def _parse_seismic_load_settings(raw):
             "live_load_factor",
             "weight_load_cases",
             "directions",
+            "method",
+            "note",
+            "design_values",
         ],
         "project.load_conditions.seismic",
     )
+    method = _optional_string(
+        raw, "method", "project.load_conditions.seismic", default=SEISMIC_METHOD_AI_DISTRIBUTION,
+    ) or SEISMIC_METHOD_AI_DISTRIBUTION
+    if method not in ALLOWED_SEISMIC_METHODS:
+        raise ProjectSchemaError(
+            "project.load_conditions.seismic.method must be one of " + ", ".join(ALLOWED_SEISMIC_METHODS)
+        )
+    note = _optional_string(raw, "note", "project.load_conditions.seismic", default="") or ""
+    design_values = _parse_seismic_design_values(raw.get("design_values", []))
     weight_cases_raw = raw.get("weight_load_cases", [])
     _require_type(weight_cases_raw, list, "project.load_conditions.seismic.weight_load_cases")
     weight_cases = []
@@ -1844,7 +1892,26 @@ def _parse_seismic_load_settings(raw):
         ),
         weight_load_cases=tuple(weight_cases),
         directions=tuple(directions),
+        method=method,
+        note=note,
+        design_values=design_values,
     )
+
+
+def _parse_seismic_design_values(raw):
+    path = "project.load_conditions.seismic.design_values"
+    _require_type(raw, list, path)
+    out = []
+    for idx, item in enumerate(raw):
+        item_path = path + "[" + str(idx) + "]"
+        _require_type(item, dict, item_path)
+        _reject_unknown(item, ["story", "weight_kN", "ai", "shear_kN"], item_path)
+        values = {}
+        for key in ("weight_kN", "ai", "shear_kN"):
+            if item.get(key) is not None:
+                values[key] = _optional_number(item, key, item_path, default=0.0)
+        out.append(SeismicDesignValue(story=_required_string(item, "story", item_path), **values))
+    return tuple(out)
 
 
 def _parse_diaphragm_assignments(raw):
@@ -1963,6 +2030,9 @@ def _with_floor_load_weight_cases(seismic: SeismicLoadSettings, floor_loads):
         live_load_factor=seismic.live_load_factor,
         weight_load_cases=tuple(cases),
         directions=seismic.directions,
+        method=seismic.method,
+        note=seismic.note,
+        design_values=seismic.design_values,
     )
 
 

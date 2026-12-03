@@ -456,7 +456,7 @@ def render_pdf(doc: CalcDocument, output_path) -> int:
     c = canvas.Canvas(str(output_path), pagesize=A4, pageCompression=1, initialFontName=FONT)
     c.setTitle(doc.title + " " + doc.project_name)
     c.setAuthor(doc.designer or doc.program)
-    c.setSubject("構造計算書")
+    c.setSubject(doc.subject)
     c.setCreator(doc.program)
 
     _draw_chrome(c, doc, "")

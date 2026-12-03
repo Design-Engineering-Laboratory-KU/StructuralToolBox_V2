@@ -89,6 +89,7 @@ class CalcDocument:
     designer: str = ""
     cover_fields: Tuple[CoverField, ...] = ()
     blocks: Tuple[Block, ...] = field(default_factory=tuple)
+    subject: str = "構造計算書"
 
 
 def key_value_table(rows, title="", label_width=1.0, value_width=2.4, width_ratio=0.8, unit=""):

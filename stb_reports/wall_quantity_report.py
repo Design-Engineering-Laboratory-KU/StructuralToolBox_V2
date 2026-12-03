@@ -14,7 +14,7 @@ import re
 from typing import List, Optional, Tuple
 
 from stb_checks.wall_quantity import build_wall_quantity_summary
-from stb_reports.wall_quantity_figures import render_n_value_plan_svg, render_wall_plan_svg
+from stb_reports.wall_quantity_figures import n_value_plan_scene, scene_to_svg, wall_plan_scene
 
 
 REFERENCES = (
@@ -47,6 +47,9 @@ class WallQuantityReport:
     warnings: Tuple[str, ...]
     status: str
     summary: object
+    blocks: Tuple[tuple, ...] = ()
+    title: str = ""
+    generated_at: Optional[datetime] = None
 
 
 # ---------------------------------------------------------------------------
@@ -56,7 +59,8 @@ class WallQuantityReport:
 def build_wall_quantity_report(mdl, project, generated_at: Optional[datetime] = None,
                                program_version: str = "") -> WallQuantityReport:
     summary = build_wall_quantity_summary(mdl, project)
-    blocks = _blocks(mdl, project, summary, generated_at or datetime.now(), program_version)
+    generated_at = generated_at or datetime.now()
+    blocks = _blocks(mdl, project, summary, generated_at, program_version)
     title = _title(project)
     return WallQuantityReport(
         markdown=render_markdown(blocks),
@@ -64,6 +68,9 @@ def build_wall_quantity_report(mdl, project, generated_at: Optional[datetime] = 
         warnings=summary.warnings,
         status=summary.overall_status,
         summary=summary,
+        blocks=tuple(blocks),
+        title=title,
+        generated_at=generated_at,
     )
 
 
@@ -90,7 +97,8 @@ def write_wall_quantity_report(output_path, mdl, project, output_format=None,
 
 
 class _B:
-    """Block constructors: ("h", level, text), ("p", text), ("ul", items), ("table", head, rows, opts), ("svg", svg, caption)."""
+    """Block constructors: ("h", level, text), ("p", text, cls), ("ul", items), ("table", head, rows, cls),
+    ("svg", svg, caption, scene), ("break",). The scene is drawn again in the PDF (wall_quantity_pdf)."""
 
     @staticmethod
     def h(level, text):
@@ -109,8 +117,8 @@ class _B:
         return ("table", tuple(head), tuple(tuple(r) for r in rows), cls)
 
     @staticmethod
-    def svg(svg, caption):
-        return ("svg", svg, caption)
+    def figure(scene, caption):
+        return ("svg", scene_to_svg(scene), caption, scene)
 
     @staticmethod
     def page_break():
@@ -321,9 +329,9 @@ def _balance_blocks(project, s):
         b.append(_B.h(3, "実態倍率（7.0上限を適用しない倍率）による確認"))
         b.append(_B.table(("階・方向", "充足率（一方）", "充足率（他方）", "壁率比", "判定"), rows))
     for d in reversed(s.seismic.stories):
-        svg = render_wall_plan_svg(project, s, d.story)
-        if svg:
-            b.append(_B.svg(svg, "{0}階 耐力壁配置図・四分割線".format(d.story)))
+        scene = wall_plan_scene(project, s, d.story)
+        if scene is not None:
+            b.append(_B.figure(scene, "{0}階 耐力壁配置図・四分割線".format(d.story)))
     return b
 
 
@@ -357,9 +365,9 @@ def _n_value_blocks(project, s):
             ))
         head = ("柱", "位置 (m)", "出隅", "X方向 A1/A2/L → N", "Y方向 A1/A2/L → N", "採用N", "接合部仕様", "必要耐力 (kN)")
         b.append(_B.table(head, rows, "wide"))
-        svg = render_n_value_plan_svg(project, s, d.story)
-        if svg:
-            b.append(_B.svg(svg, "{0}階 柱頭・柱脚の接合部仕様".format(d.story)))
+        scene = n_value_plan_scene(project, s, d.story)
+        if scene is not None:
+            b.append(_B.figure(scene, "{0}階 柱頭・柱脚の接合部仕様".format(d.story)))
     b.append(_B.table(("記号", "N値", "必要耐力 (kN)", "接合方法の例"), [
         ("（い）", "0.0以下", "0.0", "短ほぞ差し・かすがい打ち"),
         ("（ろ）", "0.65以下", "3.4", "長ほぞ差し込み栓打ち・L字型かど金物"),
