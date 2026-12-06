@@ -201,7 +201,7 @@ def _layout(blocks) -> _Layout:
 
 
 def _place_heading(out, blocks, index, block):
-    if block.level == 1:
+    if block.level == 1 and block.new_page:
         out.new_page()
     else:
         needed = _block_lead_height(blocks, index)

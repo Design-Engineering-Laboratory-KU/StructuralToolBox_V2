@@ -8,11 +8,12 @@ sign at both ends and at mid-span.
 Units are the solver's (N, m, Pa) unless a name says otherwise.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import Optional, Tuple
 
 from stb_project import WoodMaterialStrength, WoodMemberCondition
+from stb_project.schema import REDUCTION_AT_ENDS
 
 
 STRESS_UNIT = 1.0e6  # N/mm2 to N/m2
@@ -105,6 +106,10 @@ class WoodDurationResult:
     deflection: Optional[float]
     deflection_ratio: Optional[float]
     ratio: float
+    # Length the deflection limit L/n is taken on: the support-to-support span,
+    # or twice the overhang for a cantilever. None when deflection is not checked.
+    deflection_span: Optional[float] = None
+    deflection_cantilever: bool = False
 
 
 @dataclass(frozen=True)
@@ -239,8 +244,15 @@ def check_element(
     durations,
     is_cantilever=False,
     fallback_deflection_ratio=0.0,
+    bearing_strength=None,
+    span=None,
 ):
-    """Check one member over the load cases; the worst result per duration is kept."""
+    """Check one member over the load cases; the worst result per duration is kept.
+
+    bearing_strength (N/mm2) is the base strength of the member the column bears
+    on; None uses the column's own. span is the BeamSpan the element belongs to;
+    None checks the deflection of the element alone.
+    """
 
     props = section_properties(e, material, condition, kind)
     worst = {}
@@ -256,6 +268,8 @@ def check_element(
             durations[load_case],
             is_cantilever,
             fallback_deflection_ratio,
+            bearing_strength,
+            span,
         )
         current = worst.get(result.duration)
         if current is None or result.ratio > current.ratio:
@@ -285,7 +299,8 @@ def _section_messages(props, condition, kind):
 
 
 def _check_load_case(
-    e, props, material, condition, kind, load_case, clc, duration, is_cantilever, fallback_deflection_ratio
+    e, props, material, condition, kind, load_case, clc, duration, is_cantilever, fallback_deflection_ratio,
+    bearing_strength=None, span=None,
 ):
     forces = e.forces[:, clc]
     factor = DURATION_FACTORS[duration] * STRESS_UNIT
@@ -295,7 +310,7 @@ def _check_load_case(
     fc = material.compression * factor
     ft = material.tension * factor
     fs = material.shear * factor
-    fcv = material.bearing * factor
+    fcv = (material.bearing if bearing_strength is None else bearing_strength) * factor
     fb_y = material.bending * bending_depth_factor(material, depth * 1000.0) * factor
     fb_z = material.bending * bending_depth_factor(material, width * 1000.0) * factor
     if kind == "beam":
@@ -309,15 +324,22 @@ def _check_load_case(
         ("mid", 0.5 * (float(forces[0]) + float(forces[6])), float(forces[12]), float(forces[13])),
         ("j", float(forces[6]), float(forces[10]), float(forces[11])),
     )
+    # With reduction_at "ends" the joint cut-outs exist only at the member ends.
+    mid_props = props
+    if condition.reduction_at == REDUCTION_AT_ENDS:
+        mid_props = replace(
+            props, area=section.A, section_modulus_y=section.Wy, section_modulus_z=section.Wz
+        )
     best = None
     for location, axial, moment_y, moment_z in locations:
+        used = mid_props if location == "mid" else props
         axial_ratio, bending_ratio, sigma_by, sigma_bz = _stress_ratios(
-            axial, moment_y, moment_z, props, condition, kind, fc, ft, fb_y, fb_z
+            axial, moment_y, moment_z, used, condition, kind, fc, ft, fb_y, fb_z
         )
         total = axial_ratio + bending_ratio
         if best is None or total > best[0]:
-            best = (total, location, axial, moment_y, moment_z, axial_ratio, bending_ratio, sigma_by, sigma_bz)
-    total, location, axial, moment_y, moment_z, axial_ratio, bending_ratio, sigma_by, sigma_bz = best
+            best = (total, location, axial, moment_y, moment_z, axial_ratio, bending_ratio, sigma_by, sigma_bz, used)
+    total, location, axial, moment_y, moment_z, axial_ratio, bending_ratio, sigma_by, sigma_bz, used = best
 
     shear = max(abs(float(forces[i])) for i in (1, 2, 7, 8))
     tau = RECTANGULAR_SHEAR_FACTOR * shear / props.shear_area
@@ -325,8 +347,8 @@ def _check_load_case(
 
     sigma_cv, bearing_ratio = _bearing(forces, section, condition, kind, fcv)
 
-    deflection, deflection_ratio = _deflection(
-        e, props, condition, kind, duration, clc, forces, is_cantilever, fallback_deflection_ratio
+    deflection, deflection_ratio, deflection_span, deflection_cantilever = _deflection(
+        e, props, condition, kind, duration, clc, forces, is_cantilever, fallback_deflection_ratio, span
     )
     ratio = max(total, shear_ratio, bearing_ratio, deflection_ratio or 0.0)
 
@@ -344,7 +366,7 @@ def _check_load_case(
         allowable_bending_z=fb_z,
         allowable_shear=fs,
         allowable_bearing=fcv,
-        sigma_n=abs(axial) / props.area,
+        sigma_n=abs(axial) / used.area,
         sigma_by=sigma_by,
         sigma_bz=sigma_bz,
         tau=tau,
@@ -357,6 +379,8 @@ def _check_load_case(
         deflection=deflection,
         deflection_ratio=deflection_ratio,
         ratio=ratio,
+        deflection_span=deflection_span,
+        deflection_cantilever=deflection_cantilever,
     )
 
 
@@ -414,31 +438,62 @@ def _deflection_limits(condition, duration, fallback_ratio):
     return ratio, limit_mm
 
 
-def _deflection(e, props, condition, kind, duration, clc, forces, is_cantilever, fallback_ratio):
-    if kind != "beam" or duration == SHORT_TERM:
-        return None, None
+def deflection_ratio(deflection, length, condition, duration, fallback_ratio):
+    """Deflection over its limit for a span of the given length, or None without a limit.
+
+    The long-term deflection is multiplied by the condition's amplification
+    factor first. A member passes when it satisfies either limit (L/n or mm),
+    so the smaller ratio governs.
+    """
+
     ratio_limit, limit_mm = _deflection_limits(condition, duration, fallback_ratio)
     if ratio_limit <= 0.0 and limit_mm <= 0.0:
-        return None, None
-
-    if is_cantilever:
-        deflection = element_chord_deflection(e, clc)
-        if deflection is None:
-            return None, None
-    else:
-        young = e.sec.mat.E
-        deflection_y = midspan_bending_deflection(
-            float(forces[4]), float(forces[10]), float(forces[12]), e.len, young * props.inertia_y
-        )
-        deflection_z = midspan_bending_deflection(
-            float(forces[5]), float(forces[11]), float(forces[13]), e.len, young * props.inertia_z
-        )
-        deflection = math.hypot(deflection_y, deflection_z)
-
-    # A member passes when it satisfies either limit, so the smaller ratio governs.
+        return None
+    if duration == LONG_TERM:
+        deflection = deflection * condition.deflection_amplification_long_term
     ratios = []
     if ratio_limit > 0.0:
-        ratios.append(deflection / (e.len / ratio_limit))
+        ratios.append(deflection / (length / ratio_limit))
     if limit_mm > 0.0:
         ratios.append(deflection / (limit_mm * 1.0e-3))
-    return deflection, min(ratios)
+    return min(ratios)
+
+
+def element_bending_deflection(e, clc, inertia_y, inertia_z):
+    """Mid-span deflection of one element relative to its own chord."""
+
+    forces = e.forces[:, clc]
+    young = e.sec.mat.E
+    deflection_y = midspan_bending_deflection(
+        float(forces[4]), float(forces[10]), float(forces[12]), e.len, young * inertia_y
+    )
+    deflection_z = midspan_bending_deflection(
+        float(forces[5]), float(forces[11]), float(forces[13]), e.len, young * inertia_z
+    )
+    return math.hypot(deflection_y, deflection_z)
+
+
+def _deflection(e, props, condition, kind, duration, clc, forces, is_cantilever, fallback_ratio, span=None):
+    """Return (deflection, ratio, limit length, is cantilever)."""
+
+    nothing = (None, None, None, False)
+    if kind != "beam" or duration == SHORT_TERM:
+        return nothing
+    ratio_limit, limit_mm = _deflection_limits(condition, duration, fallback_ratio)
+    if ratio_limit <= 0.0 and limit_mm <= 0.0:
+        return nothing
+
+    if span is not None:
+        deflection = span.deflections[clc]
+        length = span.limit_length
+        is_cantilever = span.cantilever
+    elif is_cantilever:
+        deflection = element_chord_deflection(e, clc)
+        length = e.len
+        if deflection is None:
+            return nothing
+    else:
+        deflection = element_bending_deflection(e, clc, props.inertia_y, props.inertia_z)
+        length = e.len
+
+    return deflection, deflection_ratio(deflection, length, condition, duration, fallback_ratio), length, is_cantilever

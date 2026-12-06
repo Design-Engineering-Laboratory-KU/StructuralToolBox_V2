@@ -238,7 +238,11 @@ def cmd_wallcalc(args):
         print("  wall quantity: " + s.status)
         print("  balance (1/4): " + (s.balance.status if s.balance is not None else "-"))
         print("  N-value:       " + (s.n_values.status if s.n_values is not None else "-"))
-        print("  column size:   " + (s.column_size.status if s.column_size is not None else "-"))
+        print("  applicability: " + s.applicability_status)
+        print("  column size:   " + (
+            s.column_size.status if s.column_size is not None
+            else "by structural calculation" if s.column_size_by_calculation else "-"
+        ))
         print("  overall:       " + report.status)
         print("  warnings:    " + str(len(report.warnings)))
     return EXIT_OK

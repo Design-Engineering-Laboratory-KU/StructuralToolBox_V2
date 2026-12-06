@@ -1,10 +1,12 @@
 from dataclasses import dataclass, replace
+from fnmatch import fnmatchcase
 import math
 from typing import Optional, Tuple
 
-from stb_checks import wood_floors, wood_joints, wood_standard
+from stb_checks import beam_spans, steel_standard, wood_floors, wood_joints, wood_standard
 from stb_checks.wood_standard import WoodStandardElement, element_chord_deflection
 from stb_project import ProjectDefinition, WoodAllowableStresses, WoodMemberCondition
+from stb_project.schema import DEFLECTION_METHOD_SPAN
 
 
 CHECKED_MEMBER_KINDS = ("beam", "column", "brace")
@@ -16,6 +18,11 @@ METHOD_STANDARD = "standard"
 STATUS_OK = "OK"
 STATUS_NG = "NG"
 STATUS_WARN = "WARN"
+# Checked in an attached document (design_checks.wood.attachment_checks).
+STATUS_ATTACHMENT = "別添"
+CHECK_WOOD = "wood"
+CHECK_STEEL = "steel"
+CHECK_ATTACHMENT = "attachment"
 SIMPLIFIED_METHOD_WARNING = (
     "木造検定は簡易法です。荷重継続期間と座屈を考慮していないため、"
     "design_checks.wood.materials に基準強度を設定してください。"
@@ -52,6 +59,29 @@ class WoodElementCheck:
     location: str = ""
     messages: Tuple[str, ...] = ()
     standard: Optional[WoodStandardElement] = None
+    method: str = CHECK_WOOD
+    reference: str = ""          # the attachment that holds the check
+
+
+@dataclass(frozen=True)
+class BeamSpanCheck:
+    """Deflection of one support-to-support span, at its governing load case."""
+
+    member_class: str
+    element_ids: Tuple[int, ...]
+    node_ids: Tuple[int, ...]
+    length: float
+    cantilever: bool
+    duration: str
+    load_case: int
+    deflection: float
+    ratio: float
+
+    @property
+    def limit_length(self):
+        """Length the limit L/n is taken on (twice the overhang for a cantilever)."""
+
+        return 2.0 * self.length if self.cantilever else self.length
 
 
 @dataclass(frozen=True)
@@ -74,6 +104,7 @@ class WoodCheckSummary:
     method: str = METHOD_SIMPLIFIED
     joint_checks: Tuple[wood_joints.WoodJointCheck, ...] = ()
     floor_checks: Tuple[wood_floors.WoodFloorCheck, ...] = ()
+    beam_spans: Tuple[BeamSpanCheck, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -81,6 +112,8 @@ class _StandardContext:
     materials: dict
     durations: dict
     free_nodes: frozenset
+    steel_strengths: dict
+    spans: dict
 
 
 @dataclass(frozen=True)
@@ -125,6 +158,7 @@ def build_wood_check_summary(mdl, project: ProjectDefinition):
     for member_class in project.member_classes:
         if member_class.kind not in CHECKED_MEMBER_KINDS:
             continue
+        reference = _attachment_reference(settings, member_class)
         for element_id in member_class.element_ids:
             e = mdl.FindElemFromEid(element_id)
             if e == -1:
@@ -138,7 +172,9 @@ def build_wood_check_summary(mdl, project: ProjectDefinition):
             if getattr(e, "forces", None) is None:
                 warnings.append("Element {0} has no solved forces and was skipped.".format(element_id))
                 continue
-            if standard is None:
+            if reference:
+                checks.append(_attachment_element(e, member_class, load_cases, load_case_indices, reference))
+            elif standard is None:
                 checks.append(_check_element(e, member_class, load_cases, load_case_indices, project, warnings))
             else:
                 checks.append(
@@ -156,6 +192,7 @@ def build_wood_check_summary(mdl, project: ProjectDefinition):
         mdl, project, load_cases, load_case_indices, durations, project.member_classes, warnings
     )
     floor_checks = wood_floors.build_floor_checks(mdl, project, load_cases, load_case_indices, warnings)
+    span_checks = _beam_span_checks(standard, settings, project, load_cases, load_case_indices) if standard else ()
     max_ratio = max(
         [c.combined_ratio for c in checks]
         + [wc.utilization_ratio for wc in wall_checks]
@@ -185,10 +222,15 @@ def build_wood_check_summary(mdl, project: ProjectDefinition):
         method=METHOD_SIMPLIFIED if standard is None else METHOD_STANDARD,
         joint_checks=joint_checks,
         floor_checks=floor_checks,
+        beam_spans=span_checks,
     )
 
 
 def _overall_status(statuses):
+    """Members checked in an attachment do not count; a group of only those is 別添."""
+
+    if statuses and all(s == STATUS_ATTACHMENT for s in statuses):
+        return STATUS_ATTACHMENT
     if STATUS_NG in statuses:
         return STATUS_NG
     if STATUS_WARN in statuses:
@@ -212,11 +254,71 @@ def _load_case_durations(project, load_cases, warnings):
 
 def _standard_context(mdl, project, durations):
     settings = project.design_checks.wood
+    spans = {}
+    if settings.deflection_method == DEFLECTION_METHOD_SPAN and durations:
+        load_cases = list(durations)
+        support_case = next(
+            (lc for lc in load_cases if durations[lc] == wood_standard.LONG_TERM), load_cases[0]
+        )
+        spans = beam_spans.build_beam_spans(
+            mdl,
+            [c for c in project.member_classes if not _attachment_reference(settings, c)],
+            list(mdl.lcs).index(support_case),
+            inertia_factor=lambda c: 1.0 - _condition_for(settings, c).inertia_reduction_percent * 0.01,
+        )
     return _StandardContext(
         materials={m.name: m for m in settings.materials},
         durations=durations,
         free_nodes=_free_end_nodes(mdl),
+        steel_strengths={m.name: m.f for m in project.design_checks.steel.materials},
+        spans=spans,
     )
+
+
+def _beam_span_checks(context, settings, project, load_cases, load_case_indices):
+    """Each span once, with the load case that governs its deflection."""
+
+    classes = {c.name: c for c in project.member_classes}
+    out = []
+    seen = set()
+    for span in context.spans.values():
+        if id(span) in seen:
+            continue
+        seen.add(id(span))
+        condition = _condition_for(settings, classes[span.member_class])
+        best = None
+        for lc in load_cases:
+            duration = context.durations[lc]
+            if duration == wood_standard.SHORT_TERM:
+                continue
+            deflection = span.deflections[load_case_indices[lc]]
+            ratio = wood_standard.deflection_ratio(
+                deflection, span.limit_length, condition, duration, settings.deflection_limit_ratio
+            )
+            if ratio is not None and (best is None or ratio > best.ratio):
+                best = BeamSpanCheck(
+                    member_class=span.member_class,
+                    element_ids=span.element_ids,
+                    node_ids=span.node_ids,
+                    length=span.length,
+                    cantilever=span.cantilever,
+                    duration=duration,
+                    load_case=lc,
+                    deflection=deflection,
+                    ratio=ratio,
+                )
+        if best is not None:
+            out.append(best)
+    return tuple(sorted(out, key=lambda c: -c.ratio))
+
+
+def _attachment_reference(settings, member_class):
+    """Name of the attachment that checks this member class, or ""."""
+
+    for item in settings.attachment_checks:
+        if item.member_class == member_class.name or fnmatchcase(member_class.name, item.member_class):
+            return item.reference
+    return ""
 
 
 def _free_end_nodes(mdl):
@@ -231,17 +333,50 @@ def _free_end_nodes(mdl):
 
 
 def _condition_for(settings, member_class):
-    by_class = [c for c in settings.conditions if c.member_class == member_class.name]
-    if by_class:
-        return by_class[0]
-    by_kind = [c for c in settings.conditions if c.kind == member_class.kind]
-    if by_kind:
-        return by_kind[0]
-    return WoodMemberCondition()
+    """The condition of the member's kind, overlaid by the one of its member class.
+
+    A member_class condition matches by exact name first, then as a wildcard
+    pattern (``R-B1*``). Only the keys written in the project file replace the
+    kind's values; a condition built in code replaces them all.
+    """
+
+    by_kind = next((c for c in settings.conditions if c.kind == member_class.kind), None)
+    by_class = next((c for c in settings.conditions if c.member_class == member_class.name), None)
+    if by_class is None:
+        by_class = next(
+            (c for c in settings.conditions if c.member_class and fnmatchcase(member_class.name, c.member_class)),
+            None,
+        )
+    if by_class is None:
+        return by_kind or WoodMemberCondition()
+    if by_class.explicit_keys is None:
+        return by_class
+    overlay = {key: getattr(by_class, key) for key in by_class.explicit_keys}
+    return replace(by_kind or WoodMemberCondition(), kind="", member_class=by_class.member_class, **overlay)
+
+
+def _steel_strength(e, context):
+    """Design strength F (N/mm2) for a tube member, or None when it is not steel."""
+
+    if not steel_standard.is_supported_section(e.sec):
+        return None
+    configured = context.steel_strengths.get(e.sec.mat.name)
+    if configured is not None:
+        return configured
+    fy = float(getattr(e.sec.mat, "fy", 0.0) or 0.0) / STRESS_UNIT
+    return fy if fy > 0.0 else None
 
 
 def _check_element_standard(e, member_class, load_cases, load_case_indices, context, project, warnings):
     settings = project.design_checks.wood
+    condition = _condition_for(settings, member_class)
+    steel_strength = _steel_strength(e, context)
+    if steel_strength is not None:
+        result = steel_standard.check_element(
+            e, steel_strength, condition, member_class.kind, load_cases, load_case_indices, context.durations
+        )
+        return _standard_check(e, member_class, result, load_case_indices, CHECK_STEEL)
+
     material = context.materials.get(e.sec.mat.name)
     if material is None:
         warnings.append(
@@ -252,18 +387,36 @@ def _check_element_standard(e, member_class, load_cases, load_case_indices, cont
         warnings.append("Element {0}: only rectangular sections are supported and it was not checked.".format(e.id))
         return _unchecked_element(e, member_class, load_cases, load_case_indices)
 
+    bearing_strength = None
+    if condition.bearing_material:
+        bearing_material = context.materials.get(condition.bearing_material)
+        if bearing_material is None:
+            warnings.append(
+                "Element {0}: bearing material {1} has no base strengths; the column's own was used.".format(
+                    e.id, condition.bearing_material
+                )
+            )
+        else:
+            bearing_strength = bearing_material.bearing
+
     is_cantilever = (id(e.n0) in context.free_nodes) != (id(e.n1) in context.free_nodes)
     result = wood_standard.check_element(
         e,
         material,
-        _condition_for(settings, member_class),
+        condition,
         member_class.kind,
         load_cases,
         load_case_indices,
         context.durations,
         is_cantilever=is_cantilever,
         fallback_deflection_ratio=settings.deflection_limit_ratio,
+        bearing_strength=bearing_strength,
+        span=context.spans.get(e.id),
     )
+    return _standard_check(e, member_class, result, load_case_indices, CHECK_WOOD)
+
+
+def _standard_check(e, member_class, result, load_case_indices, method):
     governing = result.governing
     demand = _demand_for_load_case(e, governing.load_case, load_case_indices[governing.load_case])
     return WoodElementCheck(
@@ -284,7 +437,13 @@ def _check_element_standard(e, member_class, load_cases, load_case_indices, cont
         location=governing.location,
         messages=result.messages,
         standard=result,
+        method=method,
     )
+
+
+def _attachment_element(e, member_class, load_cases, load_case_indices, reference):
+    unchecked = _unchecked_element(e, member_class, load_cases, load_case_indices)
+    return replace(unchecked, status=STATUS_ATTACHMENT, method=CHECK_ATTACHMENT, reference=reference)
 
 
 def _unchecked_element(e, member_class, load_cases, load_case_indices):
@@ -569,6 +728,8 @@ def _check_to_dict(check):
         "deflection_ratio": check.deflection_ratio,
         "combined_ratio": check.combined_ratio,
         "status": check.status,
+        "method": check.method,
+        "reference": check.reference,
         "duration": wood_standard.DURATION_LABELS.get(check.duration, ""),
         "location": wood_standard.location_label(check.location),
         "demand": {

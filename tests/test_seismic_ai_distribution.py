@@ -292,9 +292,25 @@ class TestUkSeismicSample(unittest.TestCase):
     def test_uk_per_story_ci_values(self):
         result = compute_seismic_distribution(self.mdl, self.project)
         by_story = {s.story_name: s for s in result.stories}
+        # A wood building: alpha defaults to 1, so T = 0.03h = 0.271 s.
+        self.assertAlmostEqual(result.design_period_s, 0.27135, places=4)
+        self.assertAlmostEqual(by_story["3"].ci_story, 0.493, places=3)
+        self.assertAlmostEqual(by_story["2"].ci_story, 0.411, places=3)
+        self.assertAlmostEqual(by_story["1"].ci_story, 0.300, places=3)
+        self.assertAlmostEqual(result.fi_dlod_output_kN, 51.818, places=2)
+
+    def test_uk_per_story_ci_values_with_alpha_entered_as_zero(self):
+        import dataclasses
+
+        seismic = dataclasses.replace(self.project.load_conditions.seismic, steel_ratio_alpha=0.0)
+        project = dataclasses.replace(
+            self.project, load_conditions=dataclasses.replace(self.project.load_conditions, seismic=seismic)
+        )
+        result = compute_seismic_distribution(parse_input(_read_dat_lines(self.dat_path)), project)
+        by_story = {s.story_name: s for s in result.stories}
+        self.assertAlmostEqual(result.design_period_s, 0.1809, places=4)      # T = 0.02h
         self.assertAlmostEqual(by_story["3"].ci_story, 0.451, places=3)
         self.assertAlmostEqual(by_story["2"].ci_story, 0.387, places=3)
-        self.assertAlmostEqual(by_story["1"].ci_story, 0.300, places=3)
         self.assertAlmostEqual(result.fi_dlod_output_kN, 48.788, places=2)
 
     def test_uk_base_mass_warning_and_no_first_floor_dlod(self):
@@ -310,7 +326,15 @@ class TestUkSeismicSample(unittest.TestCase):
     def test_uk_lc1_equilibrium_after_dlod(self):
         from stb_loads.equilibrium import compute_seismic_equilibrium
 
-        result = compute_seismic_distribution(self.mdl, self.project)
+        import dataclasses
+
+        # The DLOD records in the sample .dat were written with alpha = 0 (T = 0.02h),
+        # so the distribution is computed the same way to compare the two.
+        seismic = dataclasses.replace(self.project.load_conditions.seismic, steel_ratio_alpha=0.0)
+        project = dataclasses.replace(
+            self.project, load_conditions=dataclasses.replace(self.project.load_conditions, seismic=seismic)
+        )
+        result = compute_seismic_distribution(self.mdl, project)
         eq = compute_seismic_equilibrium(self.mdl, result)
         self.assertEqual(len(eq), 1)
         row = eq[0]

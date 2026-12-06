@@ -142,6 +142,15 @@ class Sec:
         
         elif self.type == 4: 
 
+            # H, W, Tw, Tf; with three values (H, W, t) both thicknesses are t.
+            if len(self.dims) == 3:
+                self.dims = list(self.dims) + [self.dims[2]]
+            if len(self.dims) != 4:
+                raise ValueError(
+                    "SECT {0}: TYPE 4 (RHS) needs H, W, Tw, Tf (or H, W, t); got {1} value(s)".format(
+                        self.name, len(self.dims)
+                    )
+                )
             H  = self.dims[0]
             W  = self.dims[1]
             Tw = self.dims[2]
@@ -161,7 +170,7 @@ class Sec:
 
             # Wy, Wz
             self.Wy = 2.0 / H * self.Iy
-            self.Wz = 2.0 / W + self.Iz
+            self.Wz = 2.0 / W * self.Iz
 
             # Asy, Asz
             # "Mechanics of materials, 2nd. Gere & Timoshenko"

@@ -46,6 +46,10 @@ def build_document(ctx: ReportContext) -> CalcDocument:
     )
 
 
+# What an empty designer field shows, on the cover and in the tables alike.
+EMPTY_FIELD = "-"
+
+
 def program_label(program_version):
     """Header text of every page: ``Structural Toolbox  Ver.x``."""
 
@@ -58,10 +62,10 @@ def cover_fields(building, program_version):
     d = building.designer
     return (
         CoverField("プログラムの名称", "Structural Toolbox Ver." + (program_version or "-")),
-        CoverField("設計者", d.name or ""),
-        CoverField("資格", d.qualification or ""),
-        CoverField("登録番号", d.license_number or ""),
-        CoverField("連絡先", d.contact or ""),
+        CoverField("設計者", d.name or EMPTY_FIELD),
+        CoverField("資格", d.qualification or EMPTY_FIELD),
+        CoverField("登録番号", d.license_number or EMPTY_FIELD),
+        CoverField("連絡先", d.contact or EMPTY_FIELD),
     )
 
 
@@ -74,11 +78,17 @@ def write_calc_book_pdf(output_path, mdl, project, generated_at=None, program_ve
     return CalcBook(output_path=str(output_path), page_count=pages, warnings=ctx.warnings)
 
 
-def attachment_paths(project):
-    """report.attachments, with relative paths taken from the project file's folder."""
+def resolve_attachment_paths(project, items):
+    """Attachment paths, with relative ones taken from the project file's folder."""
 
     base = os.path.dirname(os.path.abspath(project.source_path)) if project.source_path else os.getcwd()
-    return [os.path.join(base, item) if not os.path.isabs(item) else item for item in project.report.attachments]
+    return [os.path.join(base, item) if not os.path.isabs(item) else item for item in items]
+
+
+def attachment_paths(project):
+    """report.attachments as absolute paths."""
+
+    return resolve_attachment_paths(project, project.report.attachments)
 
 
 def append_attachments(output_path, paths) -> int:

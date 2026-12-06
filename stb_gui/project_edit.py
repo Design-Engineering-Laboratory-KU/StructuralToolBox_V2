@@ -186,8 +186,8 @@ def build_project_edit_form(project: ProjectDefinition) -> Dict[str, Any]:
                     "path": "load_conditions.seismic.steel_ratio_alpha",
                     "label": "鋼構造高さ比 α",
                     "type": "number",
-                    "value": seismic.steel_ratio_alpha,
-                    "hint": "0〜1。省略時 {0}".format(DEFAULT_SEISMIC_STEEL_RATIO_ALPHA),
+                    "value": seismic.steel_ratio_alpha if seismic.steel_ratio_alpha is not None else "",
+                    "hint": "0〜1。未入力なら木造・鉄骨造は 1、それ以外は {0:g}".format(DEFAULT_SEISMIC_STEEL_RATIO_ALPHA),
                 },
                 {
                     "path": "load_conditions.seismic.tc",

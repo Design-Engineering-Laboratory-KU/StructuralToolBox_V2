@@ -69,11 +69,22 @@ WALL_QUANTITY_JSON_SCHEMA = {
     "properties": {
         "enabled": {"type": "boolean"},
         "standard": {"enum": list(ALLOWED_WALL_QUANTITY_STANDARDS)},
+        "structural_calculation": {
+            "type": "boolean",
+            "description": "The building is verified by structural calculation; an applicability item "
+                           "out of range shows 構造計算による instead of NG.",
+        },
+        "attachments": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "PDF files appended to the wall quantity PDF (relative to the project file).",
+        },
         "seismic": {
             "type": "object",
             "additionalProperties": False,
             "properties": {
                 "method": {"enum": list(ALLOWED_SEISMIC_WEIGHT_METHODS)},
+                "weight_basis": {"type": "string", "description": "Source of the directly entered Σwi."},
                 "c0": {"type": "number"},
                 "building_height_m": {"type": "number"},
                 "single_story_lw_cm_m2": {
@@ -99,6 +110,7 @@ WALL_QUANTITY_JSON_SCHEMA = {
             "additionalProperties": False,
             "properties": {
                 "coefficient_cm_m2": {"type": "number"},
+                "area_basis": {"type": "string", "description": "Source of the wind areas."},
             },
         },
         "stories": {
@@ -156,6 +168,11 @@ WALL_QUANTITY_JSON_SCHEMA = {
                     "y": {"type": "number"},
                     "corner": {"type": "boolean"},
                     "name": {"type": "string"},
+                    "uplift_kN": {
+                        "type": "number",
+                        "description": "Uplift from the frame analysis; the joint is chosen for the larger "
+                                       "of this and the N値 requirement.",
+                    },
                 },
             },
         },
@@ -188,6 +205,10 @@ WALL_QUANTITY_JSON_SCHEMA = {
             "additionalProperties": False,
             "properties": {
                 "enabled": {"type": "boolean"},
+                "structural_calculation": {
+                    "type": "boolean",
+                    "description": "令43条1項ただし書: the column size is verified by structural calculation.",
+                },
                 "check_model_columns": {"type": "boolean"},
                 "stories": {
                     "type": "array",
@@ -280,11 +301,13 @@ class WallQuantitySeismicSettings:
     solar: SolarSettings = SolarSettings()
     ceiling_insulation: InsulationSettings = InsulationSettings()
     wall_insulation: InsulationSettings = InsulationSettings()
+    weight_basis: str = ""         # where the directly entered Σwi comes from
 
 
 @dataclass(frozen=True)
 class WallQuantityWindSettings:
     coefficient_cm_m2: float = DEFAULT_WIND_COEFFICIENT_CM_M2
+    area_basis: str = ""           # where the wind areas come from
 
 
 @dataclass(frozen=True)
@@ -317,6 +340,7 @@ class ColumnOverride:
     y: float
     corner: Optional[bool] = None
     name: str = ""
+    uplift_kN: Optional[float] = None   # uplift from the frame analysis, compared with the N値 requirement
 
 
 @dataclass(frozen=True)
@@ -361,6 +385,7 @@ class TributaryCheckInput:
 @dataclass(frozen=True)
 class ColumnSizeSettings:
     enabled: bool = True
+    structural_calculation: bool = False   # 令43条1項ただし書: verified by structural calculation
     check_model_columns: bool = True
     stories: Tuple[ColumnStorySettings, ...] = ()
     tributary_checks: Tuple[TributaryCheckInput, ...] = ()
@@ -378,6 +403,8 @@ class WallQuantitySettings:
     quasi_walls: Tuple[QuasiWallInput, ...] = ()
     quasi_over_half_verified: bool = False
     column_size: ColumnSizeSettings = ColumnSizeSettings()
+    structural_calculation: bool = False
+    attachments: Tuple[str, ...] = ()
 
     @property
     def is_default(self):
@@ -395,9 +422,14 @@ def parse_wall_quantity_settings(raw, path="project.wall_quantity"):
     _reject_unknown(
         raw,
         ["enabled", "standard", "seismic", "wind", "stories", "walls", "columns", "quasi_walls",
-         "quasi_over_half_verified", "column_size"],
+         "quasi_over_half_verified", "column_size", "structural_calculation", "attachments"],
         path,
     )
+    attachments = raw.get("attachments", [])
+    _require_list(attachments, path + ".attachments")
+    for idx, item in enumerate(attachments):
+        if not isinstance(item, str) or not item.strip():
+            raise ProjectSchemaError(path + ".attachments[" + str(idx) + "] must be a non-empty string")
     standard = _opt_str(raw, "standard", path, WALL_QUANTITY_STANDARD_2025)
     if standard not in ALLOWED_WALL_QUANTITY_STANDARDS:
         raise ProjectSchemaError(path + ".standard is not supported: " + standard)
@@ -454,12 +486,16 @@ def parse_wall_quantity_settings(raw, path="project.wall_quantity"):
         quasi_walls=tuple(quasi),
         quasi_over_half_verified=_opt_bool(raw, "quasi_over_half_verified", path, False),
         column_size=_parse_column_size(raw.get("column_size", {}), path + ".column_size"),
+        structural_calculation=_opt_bool(raw, "structural_calculation", path, False),
+        attachments=tuple(attachments),
     )
 
 
 def _parse_column_size(raw, path):
     _require_dict(raw, path)
-    _reject_unknown(raw, ["enabled", "check_model_columns", "stories", "tributary_checks"], path)
+    _reject_unknown(
+        raw, ["enabled", "structural_calculation", "check_model_columns", "stories", "tributary_checks"], path
+    )
     stories_raw = raw.get("stories", [])
     _require_list(stories_raw, path + ".stories")
     stories = []
@@ -521,6 +557,7 @@ def _parse_column_size(raw, path):
         ))
     return ColumnSizeSettings(
         enabled=_opt_bool(raw, "enabled", path, True),
+        structural_calculation=_opt_bool(raw, "structural_calculation", path, False),
         check_model_columns=_opt_bool(raw, "check_model_columns", path, True),
         stories=tuple(stories),
         tributary_checks=tuple(checks),
@@ -532,7 +569,7 @@ def _parse_seismic(raw, path):
     _reject_unknown(
         raw,
         ["method", "c0", "building_height_m", "single_story_lw_cm_m2", "roof", "exterior_wall", "solar",
-         "ceiling_insulation", "wall_insulation"],
+         "ceiling_insulation", "wall_insulation", "weight_basis"],
         path,
     )
     method = _opt_str(raw, "method", path, "spec")
@@ -570,6 +607,7 @@ def _parse_seismic(raw, path):
         raise ProjectSchemaError(path + ".solar.mass_kg must be positive when mode is mass")
 
     return WallQuantitySeismicSettings(
+        weight_basis=_opt_str(raw, "weight_basis", path, ""),
         method=method,
         c0=c0,
         building_height_m=height,
@@ -609,11 +647,11 @@ def _parse_insulation(raw, path, max_layers):
 
 def _parse_wind(raw, path):
     _require_dict(raw, path)
-    _reject_unknown(raw, ["coefficient_cm_m2"], path)
+    _reject_unknown(raw, ["coefficient_cm_m2", "area_basis"], path)
     coef = _opt_num(raw, "coefficient_cm_m2", path, DEFAULT_WIND_COEFFICIENT_CM_M2)
     if coef <= 0.0:
         raise ProjectSchemaError(path + ".coefficient_cm_m2 must be positive")
-    return WallQuantityWindSettings(coefficient_cm_m2=coef)
+    return WallQuantityWindSettings(coefficient_cm_m2=coef, area_basis=_opt_str(raw, "area_basis", path, ""))
 
 
 def _parse_story_input(raw, path):
@@ -684,11 +722,15 @@ def _parse_wall_override(raw, path):
 
 def _parse_column_override(raw, path):
     _require_dict(raw, path)
-    _reject_unknown(raw, ["story", "x", "y", "corner", "name"], path)
+    _reject_unknown(raw, ["story", "x", "y", "corner", "name", "uplift_kN"], path)
     corner = raw.get("corner")
     if corner is not None and type(corner) is not bool:
         raise ProjectSchemaError(path + ".corner must be true or false")
+    uplift = _req_num(raw, "uplift_kN", path) if raw.get("uplift_kN") is not None else None
+    if uplift is not None and uplift < 0.0:
+        raise ProjectSchemaError(path + ".uplift_kN must be 0 or more (the size of the uplift)")
     return ColumnOverride(
+        uplift_kN=uplift,
         story=_req_str(raw, "story", path),
         x=_req_num(raw, "x", path),
         y=_req_num(raw, "y", path),
@@ -776,6 +818,11 @@ def wall_quantity_settings_to_dict(settings: WallQuantitySettings):
         seismic["building_height_m"] = s.building_height_m
     if s.single_story_lw_cm_m2 is not None:
         seismic["single_story_lw_cm_m2"] = s.single_story_lw_cm_m2
+    if s.weight_basis:
+        seismic["weight_basis"] = s.weight_basis
+    wind = {"coefficient_cm_m2": settings.wind.coefficient_cm_m2}
+    if settings.wind.area_basis:
+        wind["area_basis"] = settings.wind.area_basis
     stories = []
     for st in settings.stories:
         item = {
@@ -826,11 +873,11 @@ def wall_quantity_settings_to_dict(settings: WallQuantitySettings):
         if q.notes:
             item["notes"] = q.notes
         quasi.append(item)
-    return {
+    out = {
         "enabled": settings.enabled,
         "standard": settings.standard,
         "seismic": seismic,
-        "wind": {"coefficient_cm_m2": settings.wind.coefficient_cm_m2},
+        "wind": wind,
         "stories": stories,
         "walls": walls,
         "columns": [_column_to_dict(c) for c in settings.columns],
@@ -838,6 +885,11 @@ def wall_quantity_settings_to_dict(settings: WallQuantitySettings):
         "quasi_over_half_verified": settings.quasi_over_half_verified,
         "column_size": _column_size_to_dict(settings.column_size),
     }
+    if settings.structural_calculation:
+        out["structural_calculation"] = True
+    if settings.attachments:
+        out["attachments"] = list(settings.attachments)
+    return out
 
 
 def _column_size_to_dict(cs: ColumnSizeSettings):
@@ -857,12 +909,15 @@ def _column_size_to_dict(cs: ColumnSizeSettings):
         if c.name:
             item["name"] = c.name
         checks.append(item)
-    return {
+    out = {
         "enabled": cs.enabled,
         "check_model_columns": cs.check_model_columns,
         "stories": stories,
         "tributary_checks": checks,
     }
+    if cs.structural_calculation:
+        out["structural_calculation"] = True
+    return out
 
 
 def _column_to_dict(c: ColumnOverride):
@@ -871,6 +926,8 @@ def _column_to_dict(c: ColumnOverride):
         out["corner"] = c.corner
     if c.name:
         out["name"] = c.name
+    if c.uplift_kN is not None:
+        out["uplift_kN"] = c.uplift_kN
     return out
 
 

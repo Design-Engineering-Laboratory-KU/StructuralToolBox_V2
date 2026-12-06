@@ -155,6 +155,10 @@ def generate_wall_quantity_report(
         from stb_reports.wall_quantity_pdf import write_wall_quantity_pdf
 
         write_wall_quantity_pdf(output_path, mdl, project, report, program_version=program_version)
+        # wall_quantity.attachments, joined the same way as report.attachments of the calc book.
+        from stb_reports.calc_book import append_attachments, resolve_attachment_paths
+
+        append_attachments(output_path, resolve_attachment_paths(project, project.wall_quantity.attachments))
         return report, project, dat_path
     _write_report(output_path, fmt, report.markdown, report.html, newline="\n")
     return report, project, dat_path

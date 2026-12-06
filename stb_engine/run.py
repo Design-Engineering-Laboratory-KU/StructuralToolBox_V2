@@ -35,11 +35,17 @@ def parse_input(lines):
     return mdl
 
 
-def solve_model(mdl):
-    """Run static analysis on the model (in-place)."""
+def solve_model(mdl, stability="error"):
+    """Run static analysis on the model (in-place).
 
+    stability="warn" keeps solving when the stability check finds a mechanism
+    under load; the message is appended to mdl.input_warnings instead.
+    """
+
+    if stability not in ("error", "warn"):
+        raise ValueError("stability must be 'error' or 'warn'")
     try:
-        Solve(mdl)
+        Solve(mdl, stability)
     except Exception as ex:
         raise StbSolveError(str(ex))
 
@@ -52,7 +58,7 @@ def format_results(mdl):
     return RegisterResultData(mdl)
 
 
-def run_from_lines(lines, filepath=None):
+def run_from_lines(lines, filepath=None, stability="error"):
     """Parse, solve, and format results from a list of input lines."""
 
     mdl = parse_input(lines)
@@ -60,17 +66,17 @@ def run_from_lines(lines, filepath=None):
     if filepath != None:
         mdl.filepath = filepath
 
-    solve_model(mdl)
+    solve_model(mdl, stability=stability)
     txt = format_results(mdl)
 
     return mdl, txt
 
 
-def run_from_file(input_path, output_path=None):
+def run_from_file(input_path, output_path=None, stability="error"):
     """Read an input file, run analysis, optionally write the result file."""
 
     lines = read_input_file(input_path)
-    mdl, txt = run_from_lines(lines, filepath=input_path)
+    mdl, txt = run_from_lines(lines, filepath=input_path, stability=stability)
 
     if output_path != None:
         f = open(output_path, "w")

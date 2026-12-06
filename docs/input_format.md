@@ -83,7 +83,7 @@ SECT, ID, NAME, MAT_ID, TYPE, DIM1, DIM2, ...
 | 1 | Circle | D |
 | 2 | I-section | H, B, tw, tf |
 | 3 | CHS (tube) | D, t |
-| 4 | RHS | H, B, t |
+| 4 | RHS | H, B, tw, tf (or H, B, t for one thickness) |
 
 `MAT_ID` must refer to an existing `MATE` record.
 
@@ -571,6 +571,9 @@ Result files are text, with records such as:
 | `EWLD` | Element load segments for section-force diagrams: `EWLD, LC, ELEM, T0, T1, WXi, WYi, WZi, WXj, WYj, WZj` (local axes, kN/m, WY/WZ in the diagram sign convention of `EFRC`); written only for members that carry line loads. A row with `T0 = T1` is an `EPLD` point load at `T0`, and its W values are the force in kN |
 
 See `examples/cantilever.out` for a full example.
+
+Reading results from a script (`e.forces` sign convention, reactions, diaphragm shear) is described in
+`docs/project_format.md`, "解析結果をスクリプトで使う".
 
 ---
 

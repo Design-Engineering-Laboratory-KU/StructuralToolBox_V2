@@ -11,6 +11,7 @@ from stb_checks import build_wood_check_summary
 from stb_checks.foundation import build_foundation_check
 from stb_checks.foundation_beams import build_foundation_beam_check
 from stb_practice import build_practice_summary, build_structural_indices
+from stb_reports.warning_text import localize_all
 
 LEVEL_TOLERANCE = 1.0e-3
 AXIS_TOLERANCE = 1.0e-6
@@ -139,6 +140,21 @@ class ReportContext:
     def real_members(self):
         return [e for e in self.mdl.elms if not getattr(e, "auto_generated", False)]
 
+    def used_sections(self):
+        """Sections some member uses, in input order."""
+
+        used = {id(e.sec) for e in self.real_members()}
+        return [s for s in self.mdl.secs if id(s) in used and not getattr(s, "auto_generated", False)]
+
+    def used_materials(self):
+        used = {id(s.mat) for s in self.used_sections()}
+        return [m for m in self.mdl.mats if id(m) in used and not getattr(m, "auto_generated", False)]
+
+    def notes(self, chapter):
+        """report.chapter_notes of a chapter, as text lines."""
+
+        return tuple(self.project.report.notes_for(chapter))
+
     def members_sorted(self, kind):
         members = [e for e in self.real_members() if self.naming.kind(e) == kind]
         return sorted(members, key=lambda e: (self.naming.member_location(e), e.id))
@@ -192,5 +208,5 @@ def build_context(mdl, project, generated_at=None, program_version="") -> Report
         generated_at=generated_at or datetime.now(),
         input_id=_input_id(lines) if lines else "-",
         dat_lines=lines,
-        warnings=tuple(dict.fromkeys(warnings)),
+        warnings=localize_all(warnings, project.report.language),
     )

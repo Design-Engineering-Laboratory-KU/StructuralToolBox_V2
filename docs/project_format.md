@@ -82,7 +82,10 @@ Default sidecar name:
 
 `building`
 : Building overview for report front matter: name, location, use, structure,
-  calculation route, and designer information.
+  calculation route, and designer information. `structure_label` (optional) is
+  the text the reports print for the structure, e.g. `"木造（一部 鉄骨造）"`;
+  `structure` itself stays the keyword the checks read (`wood`). Empty designer
+  fields print as `-`.
 
 `grids`
 : Grid lines used by practice and education layers. `direction` is `x` or `y`;
@@ -268,7 +271,29 @@ N1–N2, quasi walls from center ± length/2), and also from 1F positions below 
   checked as min(b, d) ≥ de.
 - Results reproduce the tool's 入力例 sheet (see `tests/test_column_size.py`).
 
-`summary.overall_status` combines the 壁量, 四分割法, N値 and 柱の小径 results.
+`summary.overall_status` combines the 適用範囲, 壁量, 四分割法, N値 and 柱の小径 results.
+
+### 適用範囲・構造計算による項目・根拠の文
+
+| key | Meaning |
+| --- | --- |
+| `structural_calculation` | `true`: the building is verified by structural calculation. An 適用範囲 item out of range (階数 2 以下・延べ面積 300 m² 以下・高さ 16 m 以下) then prints `構造計算による` instead of `NG`. Without it, an item out of range makes the 総合判定 `NG` (the 総合判定 table has an 適用範囲 row). |
+| `column_size.structural_calculation` | `true`: 令第43条第1項ただし書. The 柱の小径 section prints `構造計算による` and no size is calculated. |
+| `seismic.weight_basis` | Source of the directly entered Σwi (a document name); printed under the 必要壁量 table. |
+| `wind.area_basis` | Source of the 見付面積; printed under the 風圧力 table. |
+| `columns[].uplift_kN` | Uplift of that column from the frame analysis (kN, 0 or more). The joint is chosen for the larger of this and the N値 requirement; the N値 table then shows both, and `*` marks the columns the analysis governs. |
+| `attachments` | PDF files appended to the wall quantity PDF, like `report.attachments`. |
+
+```json
+"wall_quantity": {
+  "structural_calculation": true,
+  "seismic": { "method": "direct", "weight_basis": "荷重表（重量集計）による" },
+  "wind": { "area_basis": "立面図による" },
+  "column_size": { "structural_calculation": true },
+  "columns": [ { "story": "1", "x": 0.0, "y": 0.0, "uplift_kN": 12.3 } ],
+  "attachments": ["壁量計算書の補足.pdf"]
+}
+```
 
 ### 壁量計算書の出力
 
@@ -308,6 +333,55 @@ stb report data/practice_wood_single_story.project.json -o book.pdf -v
 ```
 
 基礎盤の断面検定は未対応です。別途計算して `attachments` で添付してください。
+
+### 計算書の内容を足す・省く (`report`)
+
+どれも省略できます。省略したときの出力は従来と同じです（エコーは出力、略伏図の符号は代表だけ）。
+
+| key | 内容 |
+| --- | --- |
+| `standards` | 準拠した規準類の一覧。`[{"category": "規準", "name": "木質構造設計規準・同解説", "usage": "部材の検定"}]`。§2.1.2 に表で出ます |
+| `material_tables` | 自由に書ける材料の表。`[{"title": "接合金物", "columns": ["記号", "耐力 (kN)"], "rows": [["HD-15", "15.0"]], "note": "..."}]`。§2.3 の末尾に出ます |
+| `section_marks` | 断面名と図面の符号の対応。`{"F_GX1_120x330": "2G1"}`。§1.4 の断面表に「図面の符号」の列が加わります |
+| `chapter_notes` | 章の見出しの下に入れる文。`[{"chapter": 12, "text": "基礎の検討は別添「基礎計算書」による。"}]`。`chapter` は 1〜15。§8・§11・§12・§13 では既定の 1 行の代わりに出ます（別添の資料名を書く欄） |
+| `include_echo` | `false` で §15 エコーデータを省きます（既定 `true`） |
+| `echo_comments` | `false` でエコーから `#` で始まる行を省きます（既定 `true`）。行番号は入力ファイルのままです |
+| `figures.labels` | 略伏図・略軸組図の符号。`representative`（既定：同じ断面が一直線に続く区間ごとに 1 つ）、`all`（要素ごと）、`none`（符号なし） |
+| `figures.elevation_frames` | 略軸組図に出す通り名の一覧（例 `["Y1", "X3"]`）。空ならすべての通り |
+
+- 略伏図は層ごとに出ます。勾配のある梁（垂木・登り梁）は「勾配のある梁（屋根面）」の図にまとめます。
+- §1.4 の断面表、§2.3 の材料表、§5 の断面性能表は、部材に使っている断面・材料だけを載せます。
+- §8・§11・§13 は内容が 1〜2 行なので、次の章を同じページに続けます。
+- `language` が `ja` のとき、警告の文は日本語で出ます（`stb_reports/warning_text.py`）。
+
+### 層間変形角 (`design_checks.story_drift`)
+
+```json
+"design_checks": {
+  "story_drift": { "limit": 200, "exclude_member_classes": ["steel-*"] }
+}
+```
+
+| key | 内容 |
+| --- | --- |
+| `limit` | 判定の基準の分母（200 なら 1/200）。未入力なら判定を出さず「-」とします |
+| `exclude_member_classes` | 対象から外す部材分類の名前。`*` を使えます |
+| `include_member_classes` | 対象にする部材分類。指定するとそれ以外は対象外です |
+| `min_height_m` | この高さに満たない区間は対象から外します（既定 0）。片流れ屋根の低い側の束のように、短い部材の変形角が最大に出てしまうときに使います |
+
+層間変形角は、柱の階ごとの区間について、上下の節点の水平変位の差を、その節点の高さの差（実長）で割った値です。階の高さでは割りません。
+
+- 梁や壁で分割された柱は、上下に連なる要素を 1 本とみなします（節点で枝分かれしないもの）。
+- その 1 本を、床のレベル（`stories[].elevation`）にある節点で区切り、区間ごとに評価します。通し柱も、床のレベルに節点があれば階ごとに評価します。
+- 床のレベルに節点がなく、途中に床のレベルがある区間（階をまたぐ部材）は対象から外し、警告に部材番号を出します。
+§9.1 の表には、決定した部材の位置（通り）、上下の節点の番号と高さ、基準を示します。剛性率も同じ部材の値から求めます。
+
+### 支点反力 (§12)
+
+`foundation` が未設定のとき、§12 には次の表が出ます。
+
+- 荷重ケース（組合せ）ごとの支点反力の合計 ΣRx・ΣRy・ΣRz と、鉛直合力の作用位置（X, Y）。
+- 支点ごとの鉛直反力の最大・最小と、その荷重ケース。負の値（引抜き）には `*` が付きます。
 
 ## 地震用重量と質量レベル (`load_conditions.seismic`)
 
@@ -390,7 +464,8 @@ If `seismic_masses` is omitted, legacy **`base_mass_policy`** redistribution app
 - `materials[].name` は `.dat` の `MATE` 名と一致させます。基準強度の単位は N/mm² です。一致する材料がない部材は「未検定」(`WARN`) になります。
 - `bending_depth_factors` は、曲げの基準強度に乗じる寸法の係数です。深さが `max_depth_mm` 以下の最初の行を使います。表を超える深さには最後の行を使います。未設定なら 1.0 です。
 - `duration` は `LONG_TERM`(×1.1/3)、`LONG_TERM_SNOW`(×1.43/3)、`SHORT_TERM_SNOW`(×1.6/3)、`SHORT_TERM`(×2/3) のいずれかです。`load_case_durations`、`load_combinations[].duration` の順に探し、どちらにもない荷重ケースは長期として警告します。
-- `conditions` は `kind` または `member_class` のどちらか一方を指定します。`member_class` の指定が `kind` より優先します。
+- `conditions` は `kind` または `member_class` のどちらか一方を指定します。`member_class` の条件は、その部材の `kind` の条件に**上書き**されます。`member_class` の条件に書いたキーだけが変わり、書いていないキーは `kind` の条件の値のままです（例：`kind: "beam"` で低減率を決め、`member_class: "R-B1-*"` で座屈長さ係数だけ変える）。
+- `member_class` には `*` を使えます（`"R-B1-*"`）。名前が完全に一致する条件があれば、そちらを使います。
 
 | 条件 | 既定値 | 内容 |
 | --- | --- | --- |
@@ -399,7 +474,10 @@ If `seismic_masses` is omitted, legacy **`base_mass_policy`** redistribution app
 | `lateral_buckling_coefficient` | 1.9 | 横座屈の有効長さ le = 係数 × 弱軸の lk |
 | `biaxial_bending` | true | true: 2軸の曲げを加算。false: 軸ごとに検定して大きい方を採用 |
 | `slenderness_limit` | 150 | 柱の細長比の制限値。超えると NG（0で判定しない） |
-| `check_bearing`, `bearing_area_loss_mm2` | false, 0 | 柱の軸圧縮によるめり込みの検定（`materials[].bearing` が必要） |
+| `check_bearing`, `bearing_area_loss_mm2` | false, 0 | 柱の軸圧縮によるめり込みの検定（`materials[].bearing` が必要）。`bearing_area_loss_mm2` はほぞ穴などで欠ける面積で、めり込みを受ける面積から引く |
+| `bearing_material` | "" | めり込みを受ける側の材（土台・梁）の材料名。`materials` の中の名前で、その `bearing` を使う。空なら柱の材の値 |
+| `reduction_at` | `all` | `ends` にすると、断面積・断面係数の低減を材端の検定だけに使い、中央は全断面で検定する（仕口の欠損が材端だけのとき）。節点ごとの指定はできないので、欠損のある節点で要素を分け、部材分類で指定する |
+| `deflection_amplification_long_term` | 1.0 | 長期のたわみに乗じる変形増大係数（クリープ）。2.0 にすると「長期のたわみ × 2 ≦ L/n」で判定する |
 | `deflection_ratio_*`, `deflection_mm_*` | 0 | 梁のたわみ制限 L/n と mm。長期、長期積雪、短期積雪ごとに指定。両方指定すると、どちらかを満たせば OK |
 
 算定式は次のとおりです。
@@ -408,9 +486,44 @@ If `seismic_masses` is omitted, legacy **`base_mass_policy`** redistribution app
 - 曲げ: 軸力の比に σb/fb を加算します。材端と中央で評価します。
 - せん断: τ = 1.5Q/As。
 - 横座屈（梁）: Cs = √(le·d/b²)、Ck = √(0.6E/fb長期)。Cs≤10 で Cb=1、Cs≤Ck で 1−(Cs/Ck)⁴/3、それ以上で 0.4E/(Cs²·fb長期)。Cs>50 は NG。
-- たわみ（梁）: 材端と中央の曲げモーメントから部材弦に対する中央たわみを求めます（せん断変形は含みません）。片持ちは先端の相対変位です。
+- めり込みの許容応力度は、部材と同じ荷重継続期間の係数を使います（積雪時も同じ）。
+- たわみ（梁）: 支点から支点までを 1 本の梁として評価します（`deflection_method: "span"`、既定）。
+  - 同じ部材分類で、同じ断面が一直線（1° 以内）につながる要素を 1 本にまとめます。
+  - 支点は、長期の最初の荷重ケースで、梁が上向きの力を受ける節点です（柱・壁・受ける側の梁。梁の最大の支点反力の 5% 未満は支点としません）。
+  - たわみは、両側の支点の変位を結ぶ直線から測ります。節点の間は、要素の曲げによるたわみを加えます（せん断変形は含みません）。
+  - 跳ね出し（支点から先）は先端と支点の変位の差で、スパン L は跳ね出し長さの 2 倍とします。
+  - 判定は「長期のたわみ × `deflection_amplification_long_term` ≦ L/n」です。`deflection_mm_*` も指定すると、どちらかを満たせば OK です。
+  - 計算書の §7.12 に、部材分類ごとの最大のスパンの表が出ます。各要素の検定表には、その要素が属するスパンの L とたわみが出ます。
+  - `"deflection_method": "element"` にすると、節点間の要素ごとの評価（以前の方法）になります。
 
-未対応: 燃えしろ、矩形以外の断面。たわみは節点間の部材ごとの評価で、クリープは制限値（例: 1/500）で考慮します。
+### 鋼管の部材 (`design_checks.steel`)
+
+断面が円形鋼管（`SECT` の TYPE 3）または角形鋼管（TYPE 4）の部材は、鋼材の許容応力度で検定します。設定がなくても、`MATE` の Fy を F として検定します。
+
+```json
+"design_checks": {
+  "steel": { "materials": [ { "name": "STK400", "f": 235 } ] }
+}
+```
+
+- F は `steel.materials[].f`（N/mm²）、なければ `MATE` の Fy です。どちらもない鋼管は「未検定」になります。
+- ft = fb = F/1.5、fs = F/(1.5√3)。fc は細長比 λ と限界細長比 Λ = √(π²E/0.6F) から求めます（λ ≦ Λ：(1 − 0.4(λ/Λ)²)F/ν、ν = 3/2 + (2/3)(λ/Λ)²。λ > Λ：0.277F/(λ/Λ)²）。短期は 1.5 倍です。
+- 検定は、圧縮で σc/fc + σb/fb ≦ 1、引張で (σt + σb)/ft ≦ 1、せん断で τ/fs ≦ 1 です。円形鋼管は My と Mz の合成で、角形鋼管は 2 軸の和です。
+- 座屈長さは `design_checks.wood.conditions` の `buckling_factor_y` / `_z` を使います（部材分類ごとに指定できます）。
+- 細長比（柱 200、その他 250）と幅厚比・径厚比の制限を超えると、検定表に注記が出ます。
+- 未対応：H 形鋼などの開断面（横座屈の検定が必要なため）。
+
+### 別添で検定する部材 (`attachment_checks`)
+
+```json
+"design_checks": {
+  "wood": { "attachment_checks": [ { "member_class": "steel-*", "reference": "別添「鋼管柱の検討」" } ] }
+}
+```
+
+指定した部材分類は、計算書では検定せず「別添」と表示します。§7.13 に部材分類・断面・参照先の一覧が出て、検定比図・未検定の一覧・総合の判定には含めません。`member_class` には `*` を使えます。
+
+未対応: 燃えしろ、矩形と鋼管以外の断面。
 
 ## 接合金物の検定 (`design_checks.wood.joint_*`)
 
@@ -488,6 +601,10 @@ If `seismic_masses` is omitted, legacy **`base_mass_policy`** redistribution app
 - `beam_lines` があれば基礎梁の検定も行います（§12.5）。常時は柱位置をピン支持とした梁に地反力を45度分割で作用させ、水平荷重時は支点反力の増分を地盤バネ（`soil.young`、省略時 5000）で支持した格子梁に作用させます。許容曲げは複筋断面（n=15）、短期設計用せん断力は `QL + 1.5·Q` です。鉄筋は SD295 と SD345 に対応します。付着と地盤バネの浮上りは未対応で、柱の引抜きが生じると警告を出します。
 - 解析モデルの基礎梁に自重を入力している場合は、反力に含まれるので `beam_lines` と二重に数えないよう注意してください。
 
+### 設計用一次固有周期と高さ
+
+`load_conditions.seismic` の `design_period_s`（周期の直接入力）、`height_m`（高さ）、`steel_ratio_alpha`（α）で決まります。未入力のときは T = (0.02 + 0.01α)h で、h は階高の合計です。α は、`building.structure` が木造・鉄骨造（`wood`、`steel`、`木造…`、`鉄骨造` など。`鉄骨鉄筋コンクリート造` は除く）なら 1（T = 0.03h）、それ以外は 0 です。混構造などは `steel_ratio_alpha` に木造・鉄骨造の階の高さの比を入力します（入力した値が優先）。固有値解析は行いません。計算書の §4.6 に、T の式と h・α の出どころを 1 行で示します。木造・鉄骨造で α に 1 未満の値を入力したときは、注記が出ます。§1.1 には、入力した高さ（`height_m`、なければ壁量計算の `building_height_m`）と、モデルの節点の高さの範囲を分けて示します。
+
 ## Python API
 
 ```python
@@ -501,3 +618,21 @@ if project is not None:
 `load_project_for_dat()` returns `None` when the sidecar file is missing unless
 `required=True` is passed. This keeps existing `.dat` workflows unchanged.
 
+
+### 解析結果をスクリプトで使う
+
+```python
+from stb_engine import run_from_file
+from stb_engine.results import member_end_forces_global, support_reaction, membrane_shear_flow
+
+mdl, _text = run_from_file("model.dat")                  # 不安定なモデルは StbSolveError
+mdl, _text = run_from_file("model.dat", stability="warn")  # 安定の確認を警告にして続行
+```
+
+- `stability="warn"` は、剛性が極端に小さいモードがあっても止めず、文を `mdl.input_warnings` に入れます（軸剛性をほぼ 0 にした検討用のモデルなど）。剛性行列が特異なときは、この指定でも止まります。`classes.solve.Solve(mdl, "warn")` も同じです。
+- `import classes.solve` は `stb_engine` より先に書いても動きます。
+- 荷重ケースの添字は `list(mdl.lcs).index(荷重ケース番号)` です。下の「添字」はこの値です。
+- `e.forces[行, 添字]` は断面力です（N, N·m）。行 0〜5 が i 端の N, Qy, Qz, Mx, My, Mz、行 6〜11 が j 端、行 12・13 が中央の My, Mz。部材に沿って 1 つの符号の約束なので、荷重のない部材では i 端と j 端が同じ符号・同じ値になります（軸力は引張が正）。
+- 節点が部材の端に与える力がほしいときは `member_end_forces_global(e)`（全体座標）か `member_end_forces_local(e)`（部材座標）を使います。行は i 端の Fx, Fy, Fz, Mx, My, Mz、続いて j 端です。鉛直荷重を受ける梁なら、支える節点の Fz が正になります。
+- 支点反力は `n.reacts[添字, 成分]`（N, N·m。成分 0〜5 が Rx, Ry, Rz, Mx, My, Mz）、または `support_reaction(n, 添字)`。
+- 水平構面の膜要素のせん断は `m.dmems[i].mforces[2, 添字]`（N/m）、または `membrane_shear_flow(m.dmems[i], 添字)`。

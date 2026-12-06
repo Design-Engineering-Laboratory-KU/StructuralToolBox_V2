@@ -71,6 +71,10 @@ STORY_Z_TOLERANCE_M = 0.05
 SAME_FRAME_TOLERANCE_M = 0.01
 
 
+# Shown in place of a verdict for what the structural calculation covers.
+STATUS_BY_CALCULATION = "構造計算による"
+
+
 class WallQuantityError(ValueError):
     pass
 
@@ -174,14 +178,24 @@ class WallQuantitySummary:
     balance: Optional["object"] = None    # stb_checks.wall_balance.WallBalanceSummary (四分割法)
     n_values: Optional["object"] = None   # stb_checks.n_value.NValueSummary (柱頭・柱脚)
     column_size: Optional["object"] = None  # stb_checks.column_size.ColumnSizeSummary (柱の小径)
+    column_size_by_calculation: bool = False   # 令43条1項ただし書
+
+    @property
+    def applicability_status(self) -> str:
+        """OK, NG, or 構造計算による when an item is out of range and structural_calculation is set."""
+
+        statuses = [row["status"] for row in self.applicability]
+        if "NG" in statuses:
+            return "NG"
+        return STATUS_BY_CALCULATION if STATUS_BY_CALCULATION in statuses else "OK"
 
     @property
     def overall_status(self) -> str:
-        statuses = [self.status]
+        statuses = [self.status, self.applicability_status]
         for part in (self.balance, self.n_values, self.column_size):
             if part is not None:
                 statuses.append(part.status)
-        return "OK" if all(s == "OK" for s in statuses) else "NG"
+        return "NG" if "NG" in statuses else "OK"
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +217,12 @@ def build_wall_quantity_summary(mdl, project) -> WallQuantitySummary:
     checks, exceeds_half = _check_stories(settings, stories, seismic, walls, warnings)
     applicability = _applicability(stories, seismic)
     for row in applicability:
-        if row["status"] != "OK":
+        if row["status"] == "OK":
+            continue
+        if settings.structural_calculation:
+            row["status"] = STATUS_BY_CALCULATION
+            warnings.append("適用範囲: " + row["item"] + " が " + row["limit"] + " を超えるため、構造計算によります。")
+        else:
             warnings.append("適用範囲: " + row["item"] + " が " + row["limit"] + " を満たしません。")
 
     from stb_checks.column_size import compute_column_size
@@ -212,7 +231,8 @@ def build_wall_quantity_summary(mdl, project) -> WallQuantitySummary:
 
     balance = compute_wall_balance(settings, stories, seismic, walls, exceeds_half, warnings)
     n_values = compute_n_values(settings, stories, walls, exceeds_half, warnings)
-    column_size = compute_column_size(mdl, settings, stories, warnings)
+    by_calculation = settings.column_size.enabled and settings.column_size.structural_calculation
+    column_size = None if by_calculation else compute_column_size(mdl, settings, stories, warnings)
 
     warnings = list(dict.fromkeys(warnings))
     status = "OK" if all(c.status == "OK" for c in checks) else "NG"
@@ -228,6 +248,7 @@ def build_wall_quantity_summary(mdl, project) -> WallQuantitySummary:
         balance=balance,
         n_values=n_values,
         column_size=column_size,
+        column_size_by_calculation=by_calculation,
     )
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from fnmatch import fnmatchcase
 import math
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -8,6 +9,8 @@ import numpy as np
 
 
 TOLERANCE = 1.0e-9
+LEVEL_TOLERANCE = 1.0e-3
+STATUS_NO_LIMIT = "-"
 DRIFT_ROUTE2_LIMIT = 1.0 / 200.0
 ECCENTRICITY_ROUTE_LIMIT = 0.15
 RIGIDITY_ROUTE2_LIMIT = 0.6
@@ -47,7 +50,14 @@ class StoryDriftRow:
     drift_angle: float
     inverse_ratio: Optional[float]
     is_story_max: bool = False
-    status: str = "OK"
+    status: str = STATUS_NO_LIMIT      # OK / NG against limit; "-" when no limit is set
+    member_class: str = ""
+    x: float = 0.0
+    y: float = 0.0
+    lower_z: float = 0.0
+    upper_z: float = 0.0
+    limit: Optional[float] = None      # denominator of the allowed angle (200 for 1/200)
+    element_ids: Tuple[int, ...] = ()  # the column line within the story, bottom to top
 
 
 @dataclass(frozen=True)
@@ -126,7 +136,11 @@ def build_structural_indices(mdl, project) -> StructuralIndicesResult:
     lateral_cases = _lateral_cases(mdl, project, warnings)
     vertical_members = _vertical_lateral_members(mdl, project, stories, warnings)
 
-    drift_rows = _build_story_drift_rows(mdl, stories, vertical_members, lateral_cases)
+    drift_settings = getattr(getattr(project, "design_checks", None), "story_drift", None)
+    drift_members = _story_drift_members(vertical_members, stories, drift_settings, warnings)
+    drift_rows = _build_story_drift_rows(
+        mdl, stories, drift_members, lateral_cases, _drift_limit(project, drift_settings)
+    )
     stiffness_rows = _build_member_stiffness_rows(mdl, stories, vertical_members, lateral_cases)
     stiffness_rows.extend(_build_shear_panel_stiffness_rows(mdl, stories))
     eccentricity_rows = _build_eccentricity_rows(mdl, project, stories, stiffness_rows)
@@ -315,31 +329,165 @@ def _lower_upper_nodes(e):
     return (e.n0, e.n1) if e.n0.z <= e.n1.z else (e.n1, e.n0)
 
 
-def _build_story_drift_rows(mdl, stories, members, lateral_cases) -> List[StoryDriftRow]:
+def _matches(name: str, patterns) -> bool:
+    return any(name == p or fnmatchcase(name, p) for p in patterns)
+
+
+@dataclass(frozen=True)
+class _DriftPiece:
+    """A column line within one story: the elements between two of its nodes."""
+
+    elements: tuple
+    member_class: str
+    lower: object
+    upper: object
+    story: str
+
+
+def _column_lines(members):
+    """Chains of members stacked on one another: [(element, member class), ...] bottom to top.
+
+    A column that beams or walls split into several elements is one line; the
+    drift of a short piece on its own says little about the story.
+    """
+
+    below = {}          # id(node) -> members whose upper node it is
+    above = {}          # id(node) -> members whose lower node it is
+    for e, mc, _story in members:
+        lower, upper = _lower_upper_nodes(e)
+        if float(upper.z - lower.z) <= LEVEL_TOLERANCE:
+            continue
+        above.setdefault(id(lower), []).append((e, mc))
+        below.setdefault(id(upper), []).append((e, mc))
+
+    def continues(node):
+        """The single member that carries a line up past node, if the line is unbranched there."""
+
+        if len(above.get(id(node), ())) == 1 and len(below.get(id(node), ())) == 1:
+            return above[id(node)][0]
+        return None
+
+    lines = []
+    for members_above in above.values():
+        for e, mc in members_above:
+            lower, _upper = _lower_upper_nodes(e)
+            if continues(lower) is not None:
+                continue                      # not the foot of its line
+            line = [(e, mc)]
+            while True:
+                nxt = continues(_lower_upper_nodes(line[-1][0])[1])
+                if nxt is None:
+                    break
+                line.append(nxt)
+            lines.append(line)
+    return lines
+
+
+def _floor_levels(stories: Sequence[StoryIndex]):
+    return sorted({float(s.elevation) for s in stories})
+
+
+def _story_drift_members(members, stories, settings, warnings: List[str]):
+    """The pieces whose drift stands for a story's: column lines cut at the floor levels.
+
+    Members named by story_drift.exclude_member_classes (or missing from
+    include_member_classes) are left out. A line is cut where one of its nodes
+    lies on a floor level; a piece that still runs through a floor level
+    (a post with no node there) is left out, since its two ends are more than
+    one story apart.
+    """
+
+    include = tuple(getattr(settings, "include_member_classes", ()) or ())
+    exclude = tuple(getattr(settings, "exclude_member_classes", ()) or ())
+    selected = []
+    for e, mc, story in members:
+        name = mc.name if mc is not None else ""
+        if include and not _matches(name, include):
+            continue
+        if exclude and _matches(name, exclude):
+            continue
+        selected.append((e, mc, story))
+
+    levels = _floor_levels(stories)
+    min_height = float(getattr(settings, "min_height_m", 0.0) or 0.0)
+    pieces = []
+    crossing = []
+    for line in _column_lines(selected):
+        current = []
+        for index, (e, mc) in enumerate(line):
+            current.append((e, mc))
+            top = _lower_upper_nodes(e)[1]
+            on_floor = any(abs(float(top.z) - level) <= LEVEL_TOLERANCE for level in levels)
+            if not on_floor and index < len(line) - 1:
+                continue
+            lower = _lower_upper_nodes(current[0][0])[0]
+            low, high = float(lower.z), float(top.z)
+            if any(low + LEVEL_TOLERANCE < level < high - LEVEL_TOLERANCE for level in levels):
+                crossing.extend(int(item[0].id) for item in current)
+            elif high - low >= min_height - LEVEL_TOLERANCE:
+                classes = [item[1].name for item in current if item[1] is not None]
+                pieces.append(_DriftPiece(
+                    elements=tuple(item[0] for item in current),
+                    member_class=classes[0] if classes else "",
+                    lower=lower,
+                    upper=top,
+                    story=_story_for_z_midpoint(0.5 * (low + high), stories),
+                ))
+            current = []
+    if crossing:
+        warnings.append(
+            "Story drift: {0} member(s) run through a floor level and were left out (elements {1}).".format(
+                len(crossing), ", ".join(str(i) for i in crossing[:10]) + (" ..." if len(crossing) > 10 else "")
+            )
+        )
+    return pieces
+
+
+def _drift_limit(project, settings) -> Optional[float]:
+    limit = float(getattr(settings, "limit", 0.0) or 0.0)
+    return limit if limit > 0.0 else None
+
+
+def _build_story_drift_rows(mdl, stories, pieces, lateral_cases, limit=None) -> List[StoryDriftRow]:
+    """Drift angle of each piece: the horizontal displacement between its two
+    end nodes over their difference in height (not the nominal story height)."""
+
     rows: List[StoryDriftRow] = []
     for case in lateral_cases:
-        for e, _mc, story_name in members:
-            story = _story_by_name(stories, story_name)
-            if story is None or story.height <= TOLERANCE:
+        for piece in pieces:
+            story = _story_by_name(stories, piece.story)
+            lower, upper = piece.lower, piece.upper
+            height = float(upper.z - lower.z)
+            if story is None or height <= LEVEL_TOLERANCE:
                 continue
-            lower, upper = _lower_upper_nodes(e)
             d0 = _node_disp(lower, mdl, case.load_case, case.axis)
             d1 = _node_disp(upper, mdl, case.load_case, case.axis)
             if d0 is None or d1 is None:
                 continue
             drift = d1 - d0
-            angle = abs(drift) / story.height
+            angle = abs(drift) / height
+            status = STATUS_NO_LIMIT
+            if limit is not None:
+                status = "OK" if angle <= 1.0 / limit + TOLERANCE else "NG"
             rows.append(StoryDriftRow(
+                member_class=piece.member_class,
+                element_ids=tuple(int(e.id) for e in piece.elements),
+                x=float(lower.x),
+                y=float(lower.y),
+                lower_z=float(lower.z),
+                upper_z=float(upper.z),
+                limit=limit,
+                status=status,
                 story=story.name,
                 direction=case.axis,
                 load_case=case.load_case,
-                element_id=int(e.id),
+                element_id=int(piece.elements[0].id),
                 lower_node=int(lower.id),
                 upper_node=int(upper.id),
                 lower_disp_m=d0,
                 upper_disp_m=d1,
                 drift_m=drift,
-                height_m=story.height,
+                height_m=height,
                 drift_angle=angle,
                 inverse_ratio=(1.0 / angle if angle > TOLERANCE else None),
             ))
@@ -350,10 +498,8 @@ def _build_story_drift_rows(mdl, stories, members, lateral_cases) -> List[StoryD
         cur = max_keys.get(key)
         if cur is None or row.drift_angle > rows[cur].drift_angle:
             max_keys[key] = i
-    marked = []
-    for i, row in enumerate(rows):
-        marked.append(StoryDriftRow(**{**row.__dict__, "is_story_max": i in set(max_keys.values())}))
-    return marked
+    governing = set(max_keys.values())
+    return [replace(row, is_story_max=i in governing) for i, row in enumerate(rows)]
 
 
 def _build_member_stiffness_rows(mdl, stories, members, lateral_cases) -> List[MemberStiffnessRow]:
@@ -696,22 +842,19 @@ def _build_rigidity_ratio_rows(project, stories, drift_rows, lateral_cases) -> L
         for row in drift_rows:
             if row.direction != case.axis or row.load_case != case.load_case or not row.is_story_max:
                 continue
-            maxima[row.story] = abs(row.drift_m)
-        rs_values = []
-        for story in stories:
-            drift = maxima.get(story.name)
-            if drift is not None and drift > TOLERANCE:
-                rs_values.append(story.height / drift)
+            maxima[row.story] = row
+        rs_values = [row.inverse_ratio for row in maxima.values() if row.inverse_ratio is not None]
         mean_rs = sum(rs_values) / len(rs_values) if rs_values else None
         for story in stories:
-            drift = maxima.get(story.name)
-            inv = (story.height / drift) if drift is not None and drift > TOLERANCE else None
+            row = maxima.get(story.name)
+            drift = abs(row.drift_m) if row is not None else None
+            inv = row.inverse_ratio if row is not None else None
             ratio = (inv / mean_rs) if inv is not None and mean_rs and mean_rs > TOLERANCE else None
             out.append(RigidityRatioRow(
                 story=story.name,
                 direction=case.axis,
                 load_case=case.load_case,
-                height_m=story.height,
+                height_m=row.height_m if row is not None else story.height,
                 drift_m=drift,
                 inverse_ratio=inv,
                 mean_inverse_ratio=mean_rs,
@@ -735,10 +878,16 @@ def _append_limit_warnings(project, drift_rows, eccentricity_rows, rigidity_rows
     route_compact = route.replace("－", "-").replace("ー", "-")
     route2 = "2" in route_compact
     route12_or_2 = ("1-2" in route_compact) or route2
+    for row in drift_rows:
+        if not row.is_story_max:
+            continue
+        if row.limit is not None:
+            if row.status == "NG":
+                warnings.append("Story {0} {1} LC{2} drift angle exceeds 1/{3:g}.".format(
+                    row.story, row.direction.upper(), row.load_case, row.limit))
+        elif route2 and row.drift_angle > DRIFT_ROUTE2_LIMIT:
+            warnings.append("Story {0} {1} LC{2} drift angle exceeds 1/200.".format(row.story, row.direction.upper(), row.load_case))
     if route2:
-        for row in drift_rows:
-            if row.is_story_max and row.drift_angle > DRIFT_ROUTE2_LIMIT:
-                warnings.append("Story {0} {1} LC{2} drift angle exceeds 1/200.".format(row.story, row.direction.upper(), row.load_case))
         for row in rigidity_rows:
             if row.rigidity_ratio is not None and row.rigidity_ratio < RIGIDITY_ROUTE2_LIMIT:
                 warnings.append("Story {0} {1} LC{2} rigidity ratio is below 0.6.".format(row.story, row.direction.upper(), row.load_case))

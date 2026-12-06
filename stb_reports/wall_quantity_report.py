@@ -13,6 +13,7 @@ import os
 import re
 from typing import List, Optional, Tuple
 
+from stb_checks.wall_quantity import STATUS_BY_CALCULATION
 from stb_checks.wall_quantity import build_wall_quantity_summary
 from stb_reports.wall_quantity_figures import n_value_plan_scene, scene_to_svg, wall_plan_scene
 
@@ -138,7 +139,7 @@ def _blocks(mdl, project, s, generated_at, program_version):
         ("物件名", _v(project.building.name)),
         ("所在地", _v(project.building.location)),
         ("用途", _v(project.building.use)),
-        ("構造", _v(project.building.structure) if project.building.structure else "木造軸組構法"),
+        ("構造", _v(project.building.structure_text) if project.building.structure_text else "木造軸組構法"),
         ("階数", "地上{0}階".format(len(s.seismic.stories))),
         ("延べ面積", "{0:.2f} m²".format(sum(d.floor_area_m2 for d in s.seismic.stories))),
         ("建物の高さ h", "{0:.3f} m".format(s.seismic.building_height_m)),
@@ -155,10 +156,16 @@ def _blocks(mdl, project, s, generated_at, program_version):
     b.append(_B.ul(REFERENCES))
     b.append(_B.table(("項目", "値", "適用範囲", "判定"),
                       [(r["item"], r["value"], r["limit"], r["status"]) for r in s.applicability]))
+    if s.applicability_status == STATUS_BY_CALCULATION:
+        b.append(_B.p("適用範囲を超える項目があるため、建築物の安全は構造計算（許容応力度計算）によって確かめる。"
+                      "本書の壁量・壁配置・接合方法は、その構造計算に添える仕様の確認である。", "note"))
+    elif s.applicability_status == "NG":
+        b.append(_B.p("適用範囲を超える項目がある。壁量計算（仕様規定）だけでは建築物の安全を確かめられないため、"
+                      "総合判定は NG とする。構造計算を別に行う場合は wall_quantity.structural_calculation を指定する。", "note"))
 
     b.append(_B.page_break())
     b.extend(_seismic_blocks(project, s))
-    b.extend(_wind_blocks(s))
+    b.extend(_wind_blocks(project, s))
     b.append(_B.page_break())
     b.extend(_existing_wall_blocks(project, s))
     b.extend(_wall_judgement_blocks(s))
@@ -171,6 +178,10 @@ def _blocks(mdl, project, s, generated_at, program_version):
     if s.column_size is not None:
         b.append(_B.page_break())
         b.extend(_column_blocks(s))
+    elif s.column_size_by_calculation:
+        b.append(_B.h(2, "8. 柱の小径"))
+        b.append(_B.p("柱の小径は、建築基準法施行令第43条第1項ただし書により、構造計算によって構造耐力上安全であることを"
+                      "確かめる。柱の座屈を含む断面の検定は、構造計算書による。"))
     b.append(_B.h(2, "注意事項・警告"))
     b.append(_B.ul(MANUAL_NOTES))
     if s.warnings:
@@ -180,12 +191,13 @@ def _blocks(mdl, project, s, generated_at, program_version):
 
 
 def _overall_rows(s):
-    rows = [("壁量（地震力・風圧力）", s.status)]
+    rows = [("適用範囲（階数・延べ面積・高さ）", s.applicability_status), ("壁量（地震力・風圧力）", s.status)]
     rows.append(("壁配置のバランス（四分割法）", s.balance.status if s.balance is not None else "未検討"))
     rows.append(("柱頭・柱脚の接合方法（N値計算法）",
                  (s.n_values.status if s.n_values.status == "NG" else "仕様選定済")
                  if s.n_values is not None else "未検討"))
-    rows.append(("柱の小径", s.column_size.status if s.column_size is not None else "未検討"))
+    rows.append(("柱の小径", s.column_size.status if s.column_size is not None
+                 else STATUS_BY_CALCULATION if s.column_size_by_calculation else "未検討"))
     rows.append(("総合", s.overall_status))
     return rows
 
@@ -203,6 +215,9 @@ def _seismic_blocks(project, s):
                           [(i.label, _n(i.value_N_m2, 1), i.basis) for i in seis.load_items]))
     else:
         b.append(_B.p("Σwi は各階が地震時に負担する固定荷重と積載荷重の和として直接入力した値による。"))
+    basis = project.wall_quantity.seismic.weight_basis
+    if basis:
+        b.append(_B.p("Σwi の根拠: " + basis, "note"))
     b.append(_B.h(3, "2.2 床面積当たりの必要壁量"))
     rows = []
     for d in reversed(seis.stories):
@@ -218,7 +233,7 @@ def _seismic_blocks(project, s):
     return b
 
 
-def _wind_blocks(s):
+def _wind_blocks(project, s):
     b = [_B.h(2, "3. 風圧力に対する必要壁量")]
     b.append(_B.p("必要壁量 = 見付面積 × 見付面積に乗ずる数値。見付面積は各階の床面からの高さ1.35m以下を除いた部分。"))
     rows = []
@@ -227,6 +242,8 @@ def _wind_blocks(s):
                      _n(c.wind_coefficient_cm_m2, 0), _n(c.wind_required_cm, 2)))
     b.append(_B.table(("階", "方向", "見付面積 (m²)", "係数 (cm/m²)", "必要壁量 (cm)"), rows))
     b.append(_B.p("X方向の見付面積は X方向の耐力壁が負担する風（X方向に吹く風）を受ける立面（YZ面）の面積。", "note"))
+    if project.wall_quantity.wind.area_basis:
+        b.append(_B.p("見付面積の根拠: " + project.wall_quantity.wind.area_basis, "note"))
     return b
 
 
@@ -345,6 +362,10 @@ def _n_value_blocks(project, s):
                   "L は平屋等で出隅0.4・その他0.6、2階建ての1階で出隅1.0・その他1.6。X・Y両方向で求め大きい方を採用する。"))
     if not nv.includes_quasi_walls:
         b.append(_B.p("準耐力壁等は壁倍率0として計算する（壁倍率1.5超の準耐力壁等を除く）。", "note"))
+    with_uplift = any(c.analysis_uplift_kN is not None for c in nv.columns)
+    if with_uplift:
+        b.append(_B.p("解析の引抜き力を入力した柱は、N値による必要耐力と解析の引抜き力の大きいほうで接合部仕様を選ぶ。"
+                      "必要耐力の欄の * は、解析の引抜き力で決まったことを示す。", "note"))
     for d in reversed(s.seismic.stories):
         cols = [c for c in nv.columns if c.story == d.story]
         if not cols:
@@ -360,10 +381,14 @@ def _n_value_blocks(project, s):
                 "出隅" if c.corner else "-",
                 _dir_text(dx), _dir_text(dy),
                 _n(c.n, 2) + "（" + DIRECTION_LABEL[c.governing_direction][0] + "）",
+                *((_n(c.n_required_kN, 1), "-" if c.analysis_uplift_kN is None else _n(c.analysis_uplift_kN, 1))
+                  if with_uplift else ()),
                 "（" + c.joint + "）" if c.joint != "要検討" else "要検討",
-                _n(c.required_kN, 1),
+                _n(c.required_kN, 1) + ("*" if c.governed_by_analysis else ""),
             ))
-        head = ("柱", "位置 (m)", "出隅", "X方向 A1/A2/L → N", "Y方向 A1/A2/L → N", "採用N", "接合部仕様", "必要耐力 (kN)")
+        head = ("柱", "位置 (m)", "出隅", "X方向 A1/A2/L → N", "Y方向 A1/A2/L → N", "採用N",
+                *(("N値の必要耐力 (kN)", "解析の引抜き (kN)") if with_uplift else ()),
+                "接合部仕様", "必要耐力 (kN)")
         b.append(_B.table(head, rows, "wide"))
         scene = n_value_plan_scene(project, s, d.story)
         if scene is not None:

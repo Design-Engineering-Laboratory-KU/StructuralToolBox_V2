@@ -106,9 +106,12 @@ def _as_dense_disps(disps):
 
 class Solve:
 
-    def __init__(self, _mdl):
-        
-        self.mdl     = _mdl 
+    def __init__(self, _mdl, _stability="error"):
+
+        self.mdl     = _mdl
+        # "error": a mechanism under load stops the solve. "warn": the message
+        # goes to mdl.input_warnings and the solve continues (study models).
+        self.stability = _stability
         self.ndof    = 6
         self.num_row = 0
         self.num_lcs = 0
@@ -158,7 +161,15 @@ class Solve:
                 "Model stiffness matrix is singular: {0}".format(ex)
             )
 
-        self.CheckStability(kG, lm, lu)
+        if self.stability == "warn":
+            try:
+                self.CheckStability(kG, lm, lu)
+            except ValueError as ex:
+                if getattr(self.mdl, "input_warnings", None) is None:
+                    self.mdl.input_warnings = []
+                self.mdl.input_warnings.append(str(ex))
+        else:
+            self.CheckStability(kG, lm, lu)
 
         x = lu.solve(np.asarray(lm, dtype=np.float64))
 

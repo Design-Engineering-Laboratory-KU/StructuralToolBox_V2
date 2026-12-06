@@ -15,21 +15,41 @@ def _building_extent(mdl):
     return max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)
 
 
+def note_blocks(ctx, chapter):
+    """report.chapter_notes for a chapter, placed under its heading."""
+
+    return [Text(text) for text in ctx.notes(chapter)]
+
+
+def _design_height(ctx):
+    """The building height the designer entered, with the place it was entered."""
+
+    seismic = ctx.project.load_conditions.seismic
+    if seismic.height_m is not None:
+        return "{0} m（地震力算定用の入力値）".format(fmt(seismic.height_m, 3))
+    wall = ctx.project.wall_quantity
+    if wall.enabled and wall.seismic.building_height_m is not None:
+        return "{0} m（壁量計算の入力値）".format(fmt(wall.seismic.building_height_m, 3))
+    return None
+
+
 def chapter_general(ctx, figures):
     b = ctx.project.building
     dx, dy, dz = _building_extent(ctx.mdl)
     blocks = [
         Heading(1, "§１．一般事項"),
+    ] + note_blocks(ctx, 1) + [
         Heading(2, "1.1 建築物の構造設計概要"),
         key_value_table([
             ("建築物名称", b.name),
             ("建築場所", b.location),
             ("主要用途", b.use),
-            ("構造種別", b.structure),
+            ("構造種別", b.structure_text),
             ("計算ルート", b.calculation_route),
             ("階数", "{0}（解析モデルの層数）".format(len(ctx.project.stories)) if ctx.project.stories else None),
             ("モデルの平面寸法", "X方向 {0} m × Y方向 {1} m".format(fmt(dx), fmt(dy))),
-            ("モデルの高さ", "{0} m".format(fmt(dz))),
+            ("建築物の高さ", _design_height(ctx)),
+            ("モデルの高さ", "{0} m（最も低い節点から最も高い節点まで）".format(fmt(dz))),
             ("設計者", b.designer.name),
             ("資格", b.designer.qualification),
             ("登録番号", b.designer.license_number),
@@ -47,11 +67,16 @@ def _section_lists(ctx):
     counts = {}
     for e in ctx.real_members():
         counts[e.sec.id] = counts.get(e.sec.id, 0) + 1
+    marks = dict(ctx.project.report.section_marks)
     rows = []
     for sec in mdl.secs:
         if counts.get(sec.id):
             dims = " × ".join(fmt(d * 1000.0, 0) for d in sec.dims)
-            rows.append((sec.name, SECTION_SHAPES.get(sec.type, str(sec.type)), dims, sec.mat.name, str(counts[sec.id])))
+            row = (sec.name, SECTION_SHAPES.get(sec.type, str(sec.type)), dims, sec.mat.name, str(counts[sec.id]))
+            rows.append(row[:1] + (marks.get(sec.name, "-"),) + row[1:] if marks else row)
+    columns = (Column("符号"), Column("形状", 0.7), Column("寸法 (mm)", 1.2), Column("材料"), Column("部材数", 0.6))
+    if marks:
+        columns = columns[:1] + (Column("図面の符号"),) + columns[1:]
 
     class_rows = [
         {
@@ -68,9 +93,10 @@ def _section_lists(ctx):
         Heading(2, "1.4 断面リスト"),
         Heading(3, "1.4.1 部材断面リスト"),
         Table(
-            columns=(Column("符号"), Column("形状", 0.7), Column("寸法 (mm)", 1.2), Column("材料"), Column("部材数", 0.6)),
+            columns=columns,
             rows=tuple(rows),
-            width_ratio=0.8,
+            width_ratio=0.9 if marks else 0.8,
+            note="部材に使っていない断面は載せていない。",
         ),
     ]
     if class_rows:
@@ -131,14 +157,23 @@ def _floor_list(ctx):
 def chapter_policy(ctx):
     wood = ctx.project.design_checks.wood
     method = "許容応力度計算（荷重継続期間・座屈を考慮）" if wood.materials else "簡易法（荷重継続期間・座屈は未考慮）"
+    report = ctx.project.report
+    if report.standards:
+        standards = [Table(
+            columns=(Column("区分", 0.8), Column("名称", 3.0, "left"), Column("使う場面", 2.0, "left")),
+            rows=tuple((s.category or "-", s.name, s.usage or "-") for s in report.standards),
+        )]
+    else:
+        standards = [Text("建築基準法・同施行令および関連告示。使用する規準類は設計者が確認し、本書に追記する。")]
     blocks = [
         Heading(1, "§２．設計方針と使用材料"),
+    ] + note_blocks(ctx, 2) + [
         Heading(2, "2.1 構造設計方針"),
         Heading(3, "2.1.1 構造設計方針"),
         Text("架構を線材および面要素の3次元モデルに置換し、線形静的解析により応力と変形を求める。"),
         Text("許容応力度計算により、各部材に生じる応力が許容応力度以下であることを確認する。"),
         Heading(3, "2.1.2 設計上準拠した指針・規準類"),
-        Text("建築基準法・同施行令および関連告示。使用する規準類は設計者が確認し、本書に追記する。"),
+    ] + standards + [
         Heading(2, "2.2 構造計算方針"),
         Heading(3, "2.2.1 使用プログラム"),
         key_value_table([
@@ -155,8 +190,7 @@ def chapter_policy(ctx):
             columns=(Column("材料"), Column("ヤング係数\n(N/mm2)"), Column("せん断弾性係数\n(N/mm2)"), Column("単位体積重量\n(kN/m3)")),
             rows=tuple(
                 (m.name, fmt(m.E * 1.0e-6, 0), fmt(m.G * 1.0e-6, 0), fmt(m.gamma * 1.0e-3, 2))
-                for m in ctx.mdl.mats
-                if not getattr(m, "auto_generated", False)
+                for m in ctx.used_materials()
             ),
             width_ratio=0.8,
         ),
@@ -173,7 +207,46 @@ def chapter_policy(ctx):
             ("圧縮 (N/mm2)", fmt(a.compression)),
             ("引張 (N/mm2)", fmt(a.tension)),
         ], width_ratio=0.5))
+    number = 3
+    steel = _steel_allowable_table(ctx)
+    if steel is not None:
+        blocks.append(Heading(3, "2.3.{0} 鋼材の許容応力度".format(number)))
+        blocks.append(steel)
+        number += 1
+    for table in report.material_tables:
+        blocks.append(Heading(3, "2.3.{0} {1}".format(number, table.title)))
+        blocks.append(Table(
+            columns=tuple(Column(c) for c in table.columns),
+            rows=table.rows,
+            note=table.note,
+        ))
+        number += 1
     return blocks
+
+
+def _steel_allowable_table(ctx):
+    """F and the allowable stresses of the steel materials the tube members use."""
+
+    if ctx.wood is None:
+        return None
+    strengths = {}
+    for check in ctx.wood.element_checks:
+        if check.method == "steel":
+            strengths[check.material] = check.standard.properties.design_strength * 1.0e-6
+    if not strengths:
+        return None
+    rows = []
+    for name, f in strengths.items():
+        rows.append((name, fmt(f, 0), "長期", fmt(f / 1.5), fmt(f / 1.5), fmt(f / 1.5 / 3.0 ** 0.5)))
+        rows.append(("", "", "短期", fmt(f), fmt(f), fmt(f / 3.0 ** 0.5)))
+    return Table(
+        columns=(Column("材料", 1.4), Column("F"), Column("区分"), Column("引張 ft"), Column("曲げ fb"), Column("せん断 fs")),
+        rows=tuple(rows),
+        unit="(N/mm2)",
+        note="圧縮の許容応力度 fc は、部材ごとに細長比 λ と限界細長比 Λ = √(π²E/0.6F) から求める（§７の検定表）。"
+             "鋼管は横座屈を考慮しない（fb = ft）。",
+        width_ratio=0.8,
+    )
 
 
 def _wood_allowable_table(wood):
@@ -197,6 +270,7 @@ def _wood_allowable_table(wood):
 def chapter_program(ctx):
     blocks = [
         Heading(1, "§３．プログラムの使用状況"),
+    ] + note_blocks(ctx, 3) + [
         Heading(2, "3.1 実行環境"),
         key_value_table([
             ("プログラム", "Structural Toolbox " + ctx.program_version),
@@ -217,7 +291,7 @@ def chapter_program(ctx):
 
 def chapter_loads(ctx):
     mdl = ctx.mdl
-    blocks = [Heading(1, "§４．荷重・外力"), Heading(2, "4.1 荷重ケース")]
+    blocks = [Heading(1, "§４．荷重・外力")] + note_blocks(ctx, 4) + [Heading(2, "4.1 荷重ケース")]
     durations = {c.load_case: c.duration for c in ctx.project.load_conditions.load_combinations}
     durations.update({d.load_case: d.duration for d in ctx.project.design_checks.wood.load_case_durations})
     blocks.append(Table(
@@ -298,8 +372,10 @@ def _seismic_section(ctx):
 
     from stb_loads import applied_seismic as aps
     from stb_loads import compute_seismic_distribution, render_seismic_markdown
+    from stb_loads.seismic import design_period_text
 
     seismic = ctx.project.load_conditions.seismic
+    period = Text(design_period_text(seismic, ctx.project.stories, ctx.project.building.structure), size=7.5)
     result, error = None, ""
     try:
         result = compute_seismic_distribution(ctx.mdl, ctx.project)
@@ -318,6 +394,7 @@ def _seismic_section(ctx):
             blocks.append(Text(aps.reference_text(result), size=7.0))
         return blocks
 
+    blocks.append(period)
     if result is not None:
         blocks.extend(markdown_blocks(render_seismic_markdown(result, ctx.project, mdl=ctx.mdl)))
     else:
@@ -413,6 +490,7 @@ def chapter_preparation(ctx):
     real_members = [e for e in mdl.elms if not getattr(e, "auto_generated", False)]
     return [
         Heading(1, "§５．準備計算"),
+    ] + note_blocks(ctx, 5) + [
         Heading(2, "5.1 剛性に関する計算条件"),
         key_value_table([
             ("節点数", len(real_nodes)),
@@ -434,8 +512,7 @@ def chapter_preparation(ctx):
                     fmt(s.Wy * 1.0e6, 1),
                     fmt(s.Wz * 1.0e6, 1),
                 )
-                for s in mdl.secs
-                if not getattr(s, "auto_generated", False)
+                for s in ctx.used_sections()
             ),
         ),
     ] + _wall_stiffness_section(mdl)

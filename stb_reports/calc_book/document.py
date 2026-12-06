@@ -10,10 +10,11 @@ RIGHT = "right"
 
 @dataclass(frozen=True)
 class Heading:
-    """Level 1 is a chapter (§) and starts a new page."""
+    """Level 1 is a chapter (§) and starts a new page unless new_page is False."""
 
     level: int
     text: str
+    new_page: bool = True
 
 
 @dataclass(frozen=True)

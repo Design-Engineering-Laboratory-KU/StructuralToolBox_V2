@@ -1,8 +1,10 @@
 """§6 to §15: analysis, member checks, structural indices, findings, echo."""
 
+from stb_checks import wood as wood_checks
 from stb_checks import wood_joints as joints
 from stb_checks import wood_standard as ws
 from stb_reports.calc_book import figures
+from stb_reports.calc_book.chapters_general import note_blocks
 from stb_reports.calc_book.common import dict_table, fmt
 from stb_reports.calc_book.context import KIND_BEAM, KIND_COLUMN, KIND_OTHER
 from stb_reports.calc_book.document import Cell, Column, Heading, PageBreak, Table, Text, key_value_table
@@ -16,6 +18,7 @@ def chapter_analysis(ctx):
     cases = figures.report_load_cases(ctx)
     blocks = [
         Heading(1, "§６．応力解析"),
+    ] + note_blocks(ctx, 6) + [
         Heading(2, "6.1 架構モデル"),
         Heading(3, "6.1.1 モデル化の条件"),
         Text("部材は両端に剛接またはピンを持つ線材としてモデル化する。部材の変形は曲げ、せん断、軸方向およびねじりを考慮する。"),
@@ -143,7 +146,7 @@ def _reaction_table(ctx, lc):
 
 def chapter_checks(ctx):
     wood = ctx.wood
-    blocks = [Heading(1, "§７．断面検定")]
+    blocks = [Heading(1, "§７．断面検定")] + note_blocks(ctx, 7)
     if wood is None:
         blocks.append(Text("木造部材の検定は実施しない。"))
         return blocks
@@ -155,7 +158,7 @@ def chapter_checks(ctx):
         ))
     blocks.extend(_check_policy(ctx))
     blocks.append(Heading(2, "7.3 断面検定比図"))
-    ratios = {c.element_id: c.combined_ratio for c in wood.element_checks}
+    ratios = {c.element_id: c.combined_ratio for c in wood.element_checks if c.method != wood_checks.CHECK_ATTACHMENT}
     blocks.extend(figures.ratio_figures(ctx, ratios))
     blocks.append(Heading(2, "7.4 検定結果一覧"))
     blocks.append(Table(
@@ -194,20 +197,109 @@ def chapter_checks(ctx):
         ))
     blocks.extend(_floor_section(ctx))
     blocks.extend(_unchecked_section(wood))
+    blocks.extend(_beam_span_section(ctx))
+    blocks.extend(_attachment_section(ctx))
     return blocks
 
 
 def _unchecked_section(wood):
-    unchecked = [c for c in wood.element_checks if wood.method == "standard" and c.standard is None]
+    unchecked = [
+        c for c in wood.element_checks
+        if wood.method == "standard" and c.standard is None and c.method != wood_checks.CHECK_ATTACHMENT
+    ]
     if not unchecked:
         return []
     return [
         Heading(2, "7.11 未検定の部材"),
-        Text("基準強度が未設定の材料、または矩形以外の断面を持つ部材は検定していない。", size=7.5),
+        Text("基準強度が未設定の材料、または矩形・鋼管以外の断面を持つ部材は検定していない。", size=7.5),
         Table(
             columns=(Column("部材"), Column("断面"), Column("材料")),
             rows=tuple((str(c.element_id), c.section, c.material) for c in unchecked),
             width_ratio=0.6,
+        ),
+    ]
+
+
+DEFLECTION_METHOD_TEXT = (
+    "同じ部材分類で、同じ断面が一直線につながる要素を 1 本の梁とみなす。"
+    "支点は、長期の荷重ケースで梁が上向きの力を受ける節点（柱・壁・受ける側の梁）とする。"
+    "たわみ δ は、両側の支点の変位を結ぶ直線から測った値とし、節点間は要素の曲げによるたわみを加える。"
+    "跳ね出しは先端と支点の変位の差とし、スパン L は跳ね出し長さの 2 倍とする。"
+    "判定は 長期のたわみ × 変形増大係数 ≦ L/n（7.1.1 の表の値）による。"
+)
+
+
+def _span_location(ctx, span):
+    first = ctx.mdl.FindElemFromEid(span.element_ids[0])
+    last = ctx.mdl.FindElemFromEid(span.element_ids[-1])
+    nodes = [n for e in (first, last) for n in (e.n0, e.n1) if int(n.id) in (span.node_ids[0], span.node_ids[-1])]
+    a, b = nodes[0], nodes[-1]
+    naming = ctx.naming
+    if abs(a.y - b.y) < 1.0e-3:
+        low, high = sorted((a.x, b.x))
+        return "{0}通り {1}〜{2}".format(naming.y(a.y), naming.x(low), naming.x(high))
+    if abs(a.x - b.x) < 1.0e-3:
+        low, high = sorted((a.y, b.y))
+        return "{0}通り {1}〜{2}".format(naming.x(a.x), naming.y(low), naming.y(high))
+    return "N{0}〜N{1}".format(span.node_ids[0], span.node_ids[-1])
+
+
+def _beam_span_section(ctx):
+    """The governing span of each member class; every element's card carries its own span."""
+
+    spans = ctx.wood.beam_spans
+    if not spans:
+        return []
+    settings = ctx.project.design_checks.wood
+    classes = {c.name: c for c in ctx.project.member_classes}
+    worst = {}
+    for span in spans:                      # sorted by ratio, largest first
+        worst.setdefault(span.member_class, span)
+    rows = []
+    for name, span in worst.items():
+        e = ctx.mdl.FindElemFromEid(span.element_ids[0])
+        condition = wood_checks._condition_for(settings, classes[name])
+        factor = condition.deflection_amplification_long_term if span.duration == ws.LONG_TERM else 1.0
+        rows.append((
+            name, e.sec.name, _span_location(ctx, span), "跳ね出し" if span.cantilever else "スパン",
+            fmt(span.limit_length * 1000.0, 0), str(len(span.element_ids)), ctx.lc_label(span.load_case),
+            fmt(span.deflection * 1000.0, 2), fmt(factor, 1),
+            fmt(span.ratio, 3) + ("*" if span.ratio > 1.0 else ""), "OK" if span.ratio <= 1.0 else "NG",
+        ))
+    return [
+        Heading(2, "7.12 梁のたわみの検定（支点間のスパン）"),
+        Text(DEFLECTION_METHOD_TEXT, size=7.5),
+        Table(
+            columns=(
+                Column("部材分類", 1.5), Column("断面", 1.3), Column("位置", 1.6), Column("種類", 0.7), Column("L\n(mm)", 0.7),
+                Column("要素数", 0.5), Column("荷重ケース", 1.0), Column("δ\n(mm)", 0.7), Column("変形増大\n係数", 0.6),
+                Column("検定比", 0.7), Column("判定", 0.5),
+            ),
+            rows=tuple(rows),
+            title="部材分類ごとの最大（スパン {0} か所のうち）".format(len(spans)),
+            note="跳ね出しの L は跳ね出し長さの 2 倍。δ は変形増大係数を乗じる前の値。",
+            font_size=6.3,
+        ),
+    ]
+
+
+def _attachment_section(ctx):
+    checks = [c for c in ctx.wood.element_checks if c.method == wood_checks.CHECK_ATTACHMENT]
+    if not checks:
+        return []
+    groups = {}
+    for c in checks:
+        groups.setdefault((c.member_class, c.reference), []).append(c)
+    return [
+        Heading(2, "7.13 別添による部材"),
+        Text("次の部材は、別添の資料で検定する。本章の検定表・検定比図には載せていない。", size=7.5),
+        Table(
+            columns=(Column("部材分類", 1.4), Column("断面", 1.4), Column("材料"), Column("部材数", 0.6), Column("参照先", 2.6, "left")),
+            rows=tuple(
+                (name, "、".join(dict.fromkeys(c.section for c in group)), "、".join(dict.fromkeys(c.material for c in group)),
+                 str(len(group)), reference)
+                for (name, reference), group in groups.items()
+            ),
         ),
     ]
 
@@ -296,8 +388,9 @@ def _check_policy(ctx):
     blocks = [Heading(2, "7.1 断面検定方針")]
     if settings.conditions:
         rows = []
-        for c in settings.conditions:
-            target = c.member_class or {"beam": "はり", "column": "柱", "brace": "筋かい"}.get(c.kind, c.kind)
+        for listed in settings.conditions:
+            target = listed.member_class or {"beam": "はり", "column": "柱", "brace": "筋かい"}.get(listed.kind, listed.kind)
+            c = _effective_condition(ctx, listed)
             rows.append((
                 target,
                 fmt(c.area_reduction_percent, 0),
@@ -308,11 +401,16 @@ def _check_policy(ctx):
                 fmt(c.lateral_buckling_coefficient, 2),
                 "考慮" if c.biaxial_bending else "考慮しない",
                 fmt(c.deflection_ratio_long_term, 0) + " / " + fmt(c.deflection_mm_long_term, 0),
+                fmt(c.deflection_amplification_long_term, 1),
+                "材端のみ" if c.reduction_at == "ends" else "全長",
             ))
         blocks.append(Table(
-            columns=(Column("対象"), Column("断面積\n低減%", 0.6), Column("断面係数\n低減%", 0.6), Column("せん断\n低減%", 0.6), Column("座屈長\n係数y", 0.6), Column("座屈長\n係数z", 0.6), Column("横座屈\nle係数", 0.6), Column("2軸曲げ", 0.8), Column("長期たわみ制限\nL/n / mm")),
+            columns=(Column("対象"), Column("断面積\n低減%", 0.6), Column("断面係数\n低減%", 0.6), Column("せん断\n低減%", 0.6), Column("座屈長\n係数y", 0.6), Column("座屈長\n係数z", 0.6), Column("横座屈\nle係数", 0.6), Column("2軸曲げ", 0.8), Column("長期たわみ制限\nL/n / mm"), Column("変形増大\n係数", 0.6), Column("低減の\n範囲", 0.6)),
             rows=tuple(rows),
             title="7.1.1 部材の計算条件",
+            note="部材分類の条件は、種別（はり・柱・筋かい）の条件に、指定した項目だけを上書きした値。"
+                 "たわみは 長期のたわみ × 変形増大係数 ≦ L/n で判定する。"
+                 + ("L は支点間のスパン（7.12）。" if settings.deflection_method == "span" else "L は要素の長さ。"),
             font_size=6.5,
         ))
     blocks.append(Heading(2, "7.2 検定用荷重ケース"))
@@ -325,6 +423,19 @@ def _check_policy(ctx):
         width_ratio=0.6,
     ))
     return blocks
+
+
+def _effective_condition(ctx, listed):
+    """A listed condition as the check applies it (a member_class one overlays its kind)."""
+
+    if not listed.member_class:
+        return listed
+    settings = ctx.project.design_checks.wood
+    for member_class in ctx.project.member_classes:
+        condition = wood_checks._condition_for(settings, member_class)
+        if condition.member_class == listed.member_class:
+            return condition
+    return listed
 
 
 def _sorted_checks(ctx, checks):
@@ -397,12 +508,28 @@ def _card_row(label, values):
 
 def _section_lines(check):
     p = check.standard.properties
+    if check.method == wood_checks.CHECK_STEEL:
+        return (
+            "A={0}  Zy={1}  Zz={2}  i={3}  F={4}\nlky={5}  lkz={6}  λ={7}  Λ={8}  {9}={10}（制限 {11}）".format(
+                fmt(p.area * 1.0e4, 2), fmt(p.section_modulus_y * 1.0e6, 1), fmt(p.section_modulus_z * 1.0e6, 1),
+                fmt(min(p.radius_y, p.radius_z) * 1.0e3, 1), fmt(p.design_strength * 1.0e-6, 0),
+                fmt(p.buckling_length_y * 1.0e3, 0), fmt(p.buckling_length_z * 1.0e3, 0), fmt(p.slenderness, 1),
+                fmt(p.critical_slenderness, 1), "D/t" if p.is_circular else "幅厚比", fmt(p.width_thickness, 1),
+                fmt(p.width_thickness_limit, 1),
+            )
+        )
     first = "Ae={0}  Zey={1}  Zez={2}  i={3}".format(
         fmt(p.area * 1.0e4, 1), fmt(p.section_modulus_y * 1.0e6, 1), fmt(p.section_modulus_z * 1.0e6, 1), fmt(min(p.radius_y, p.radius_z) * 1.0e3, 1)
     )
     second = "lky={0}  lkz={1}  λ={2}  η={3}".format(
         fmt(p.buckling_length_y * 1.0e3, 0), fmt(p.buckling_length_z * 1.0e3, 0), fmt(p.slenderness, 1), fmt(p.eta, 2)
     )
+    # The length the deflection limit L/n is taken on: on this line, so the card keeps its height.
+    spanned = next((r for r in check.standard.results if r.deflection_span), None)
+    if spanned is not None:
+        second += "  たわみの L={0}{1}".format(
+            fmt(spanned.deflection_span * 1.0e3, 0), "（跳ね出しの 2 倍）" if spanned.deflection_cantilever else ""
+        )
     if p.lateral_cs is None:
         return first + "\n" + second
     return first + "\n" + second + "\nCk={0}  Cs={1}  Cb={2}  le={3}".format(
@@ -422,7 +549,13 @@ def _check_card(ctx, check):
     def row(label, getter):
         return _card_row(label, [getter(r) if r is not None else "" for r in results])
 
-    deflection = lambda r: "-" if r.deflection is None else "{0} ({1})".format(fmt(r.deflection * 1000.0, 2), fmt(r.deflection_ratio, 3))
+    steel = check.method == wood_checks.CHECK_STEEL
+
+    def deflection(r):
+        if r.deflection is None:
+            return "-"
+        return "{0} ({1})".format(fmt(r.deflection * 1000.0, 2), fmt(r.deflection_ratio, 3))
+
     rows = (
         (Cell("記号", bold=True), Cell("{0} ({1}, {2}, {3})  部材{4}  {5}".format(check.section, level, frame, span, check.element_id, check.material), 4)),
         (Cell("断面性能", bold=True), Cell(_section_lines(check), 4, align="left")),
@@ -433,7 +566,7 @@ def _check_card(ctx, check):
         row("My (kN・m)", lambda r: fmt(r.moment_y * KILO)),
         row("Mz (kN・m)", lambda r: fmt(r.moment_z * KILO)),
         row("Q (kN)", lambda r: fmt(r.shear * KILO)),
-        row("fc / ft", lambda r: _stress(r.allowable_compression) + " / " + _stress(r.allowable_tension)),
+        row("fc（座屈考慮）/ ft" if steel else "fc / ft", lambda r: _stress(r.allowable_compression) + " / " + _stress(r.allowable_tension)),
         row("fby / fbz", lambda r: _stress(r.allowable_bending_y) + " / " + _stress(r.allowable_bending_z)),
         row("fs", lambda r: _stress(r.allowable_shear)),
         row("σn", lambda r: _stress(r.sigma_n)),
@@ -441,7 +574,7 @@ def _check_card(ctx, check):
         row("τ", lambda r: _stress(r.tau)),
         row("σ/f", lambda r: fmt(r.combined_stress_ratio, 3) + ("*" if r.combined_stress_ratio > 1.0 else "")),
         row("τ/fs", lambda r: fmt(r.shear_ratio, 3) + ("*" if r.shear_ratio > 1.0 else "")),
-        row("σcv/fcv", lambda r: fmt(r.bearing_ratio, 3)),
+        row("σcv/fcv", lambda r: "-" if steel else fmt(r.bearing_ratio, 3)),
         row("δ mm (比)", deflection),
         (Cell("判定", bold=True), Cell(check.status + ("  " + " ".join(check.messages) if check.messages else ""), 4)),
     )
@@ -450,20 +583,74 @@ def _check_card(ctx, check):
 
 # --- §8 onward ---------------------------------------------------------------
 
+def _element_range(row):
+    ids = row.get("element_ids") or (row["element_id"],)
+    return str(ids[0]) if len(ids) == 1 else "{0}〜{1}".format(ids[0], ids[-1])
+
+
+def _drift_table(ctx, rows):
+    """9.1: the governing member of each story and direction, with where it stands."""
+
+    naming = ctx.naming
+    limit = next((r["limit"] for r in rows if r.get("limit")), None)
+    body = []
+    for r in rows:
+        angle = r["drift_angle"]
+        body.append((
+            r["story"], r["direction"].upper(), ctx.lc_label(r["load_case"]),
+            "{0}\n{1}".format(_element_range(r), r.get("member_class") or "-"),
+            "{0}, {1}".format(naming.x(r["x"]), naming.y(r["y"])),
+            "N{0} {1}\nN{2} {3}".format(r["upper_node"], fmt(r["upper_z"], 3), r["lower_node"], fmt(r["lower_z"], 3)),
+            fmt(r["drift_m"] * 1000.0, 2), fmt(r["height_m"], 3),
+            "1/" + fmt(r["inverse_ratio"], 1) if r["inverse_ratio"] else "-",
+            "1/" + fmt(limit, 0) if limit else "-",
+            r["status"] if limit else "-",
+        ))
+    note = (
+        "層間変形角は、柱の階ごとの区間（上下に連なる要素を 1 本とみなし、床のレベルの節点で区切る）について、"
+        "上下の節点の水平変位の差 δ を、その節点の高さの差 h で除した値。"
+        "床のレベルに節点がなく階をまたぐ部材と、対象から外した部材分類は含めない。各階・各方向の最大を示す。"
+    )
+    if not limit:
+        note += "判定の基準（design_checks.story_drift.limit）が未入力のため、判定は示さない。"
+    return Table(
+        columns=(
+            Column("階", 0.5), Column("方向", 0.5), Column("荷重ケース", 1.1), Column("部材\n部材分類", 1.2),
+            Column("位置", 1.0), Column("上の節点 Z (m)\n下の節点 Z (m)", 1.4), Column("δ\n(mm)", 0.8),
+            Column("h\n(m)", 0.7), Column("δ/h", 0.8), Column("基準", 0.7), Column("判定", 0.5),
+        ),
+        rows=tuple(body),
+        note=note,
+        font_size=6.5,
+    )
+
+
+def _drift_exclusions(ctx):
+    settings = ctx.project.design_checks.story_drift
+    lines = []
+    if settings.include_member_classes:
+        lines.append("対象とする部材分類: " + "、".join(settings.include_member_classes))
+    if settings.exclude_member_classes:
+        lines.append("対象から外す部材分類: " + "、".join(settings.exclude_member_classes))
+    if settings.min_height_m:
+        lines.append("高さが {0} m に満たない区間（軒の低い側の束など）は対象から外す。".format(fmt(settings.min_height_m, 2)))
+    return [Text(line, size=7.5) for line in lines]
+
+
 def chapters_indices(ctx):
     tables = ctx.indices.tables
     drift_rows = [r for r in tables["story_drifts"] if r.get("is_story_max")]
+    wall_notes = note_blocks(ctx, 8) or [Text("壁量計算を行う場合は、壁量計算書を別冊として添付する。")]
+    ultimate_notes = note_blocks(ctx, 11) or [Text("本プログラムでは保有水平耐力計算を行わない。")]
     return [
         Heading(1, "§８．壁量、柱量"),
-        Text("壁量計算を行う場合は、壁量計算書を別冊として添付する。"),
-        Heading(1, "§９．層間変形角・剛性率"),
+    ] + wall_notes + [
+        # §8 and §11 are a line or two each, so the next chapter follows on the same page.
+        Heading(1, "§９．層間変形角・剛性率", new_page=False),
+    ] + note_blocks(ctx, 9) + [
         Heading(2, "9.1 層間変形角"),
-        dict_table(
-            ("story", "direction", "load_case", "element_id", "drift_m", "height_m", "drift_angle", "inverse_ratio", "status"),
-            drift_rows,
-            {"story": "階", "direction": "方向", "load_case": "LC", "element_id": "部材", "drift_m": "δ (m)", "height_m": "h (m)", "drift_angle": "δ/h", "inverse_ratio": "逆数", "status": "状態"},
-            places={"drift_m": 5, "height_m": 3, "drift_angle": 5, "inverse_ratio": 1},
-        ),
+    ] + _drift_exclusions(ctx) + [
+        _drift_table(ctx, drift_rows),
         Heading(2, "9.2 剛性率"),
         dict_table(
             ("story", "direction", "load_case", "drift_m", "height_m", "drift_angle", "inverse_ratio", "mean_inverse_ratio", "rigidity_ratio", "fs", "status"),
@@ -473,6 +660,7 @@ def chapters_indices(ctx):
             font_size=6.5,
         ),
         Heading(1, "§１０．偏心率"),
+    ] + note_blocks(ctx, 10) + [
         Heading(2, "10.1 偏心率"),
         dict_table(
             ("story", "xg", "yg", "xs", "ys", "ex", "ey", "re_x", "re_y", "fe_x", "fe_y", "status"),
@@ -482,9 +670,8 @@ def chapters_indices(ctx):
             unit="(m)",
             font_size=6.5,
         ),
-        Heading(1, "§１１．保有水平耐力"),
-        Text("本プログラムでは保有水平耐力計算を行わない。"),
-    ]
+        Heading(1, "§１１．保有水平耐力", new_page=False),
+    ] + ultimate_notes
 
 
 def _foundation_details(ctx):
@@ -657,36 +844,88 @@ def _foundation_beam_section(ctx):
     ]
 
 
+def _other_members_chapter(ctx):
+    notes = note_blocks(ctx, 13) or [Text("小屋組等の検討は別途行い、本書に添付する。")]
+    return [Heading(1, "§１３．その他の部材", new_page=False)] + notes
+
+
+def _reaction_summary_rows(ctx, cases):
+    """Per load case: ΣRx, ΣRy, ΣRz and the point where the vertical resultant acts."""
+
+    rows = []
+    supports = [c.nd for c in ctx.mdl.cons if c.nd.reacts is not None]
+    for lc in cases:
+        clc = ctx.lc_index(lc)
+        rx = sum(float(n.reacts[clc, 0]) for n in supports) * KILO
+        ry = sum(float(n.reacts[clc, 1]) for n in supports) * KILO
+        rz = sum(float(n.reacts[clc, 2]) for n in supports) * KILO
+        if abs(rz) > 1.0e-6:
+            x = sum(float(n.reacts[clc, 2]) * n.x for n in supports) * KILO / rz
+            y = sum(float(n.reacts[clc, 2]) * n.y for n in supports) * KILO / rz
+            centre = (fmt(x, 3), fmt(y, 3))
+        else:
+            centre = ("-", "-")
+        rows.append((ctx.lc_label(lc), fmt(rx, 1), fmt(ry, 1), fmt(rz, 1)) + centre)
+    return tuple(rows)
+
+
+def _support_envelope_rows(ctx, cases):
+    """Per support: the largest and the smallest vertical reaction over the load cases."""
+
+    rows = []
+    indices = [(lc, ctx.lc_index(lc)) for lc in cases]
+    for c in sorted(ctx.mdl.cons, key=lambda c: (ctx.naming.node_location(c.nd), c.nd.id)):
+        node = c.nd
+        if node.reacts is None or not indices:
+            continue
+        values = [(float(node.reacts[clc, 2]) * KILO, lc) for lc, clc in indices]
+        largest = max(values, key=lambda v: v[0])
+        smallest = min(values, key=lambda v: v[0])
+        horizontal = max(
+            (float(node.reacts[clc, 0]) ** 2 + float(node.reacts[clc, 1]) ** 2) ** 0.5 * KILO for _lc, clc in indices
+        )
+        rows.append(
+            (str(node.id),) + ctx.naming.node_location(node)
+            + (fmt(largest[0], 1), ctx.lc_label(largest[1]),
+               fmt(smallest[0], 1) + ("*" if smallest[0] < 0.0 else ""), ctx.lc_label(smallest[1]), fmt(horizontal, 1))
+        )
+    return tuple(rows)
+
+
 def chapter_foundation(ctx):
+    notes = note_blocks(ctx, 12)
     if ctx.foundation is not None:
         return [
             Heading(1, "§１２．基礎・地盤"),
-        ] + _foundation_details(ctx) + _foundation_beam_section(ctx) + [
+        ] + notes + _foundation_details(ctx) + _foundation_beam_section(ctx) + [
             Heading(2, "12.7 基礎盤の検討"),
             Text("基礎盤の断面検定は別途行い、本書に添付する。", size=7.5),
-            Heading(1, "§１３．その他の部材"),
-            Text("小屋組等の検討は別途行い、本書に添付する。"),
-        ]
+        ] + _other_members_chapter(ctx)
 
     cases = figures.report_load_cases(ctx)
-    rows = []
-    for lc in cases:
-        clc = ctx.lc_index(lc)
-        values = [float(c.nd.reacts[clc, 2]) * KILO for c in ctx.mdl.cons if c.nd.reacts is not None]
-        if values:
-            rows.append((ctx.lc_label(lc), fmt(sum(values), 1), fmt(max(values), 1), fmt(min(values), 1)))
+    intro = notes or [Text("地耐力、基礎盤、基礎梁および転倒の検討は別途行い、本書に添付する。", size=7.5)]
     return [
         Heading(1, "§１２．基礎・地盤"),
+    ] + intro + [
         Heading(2, "12.1 基礎設計用の支点反力"),
-        Text("地耐力、基礎盤、基礎梁および転倒の検討は別途行い、本書に添付する。各支点の反力は 6.6 による。", size=7.5),
+        Heading(3, "12.1.1 荷重ケースごとの支点反力の合計"),
         Table(
-            columns=(Column("荷重ケース"), Column("ΣRz (kN)"), Column("最大Rz (kN)"), Column("最小Rz (kN)")),
-            rows=tuple(rows),
-            width_ratio=0.7,
+            columns=(Column("荷重ケース", 1.6), Column("ΣRx (kN)"), Column("ΣRy (kN)"), Column("ΣRz (kN)"),
+                     Column("鉛直合力の位置 X (m)", 1.3), Column("鉛直合力の位置 Y (m)", 1.3)),
+            rows=_reaction_summary_rows(ctx, cases),
+            note="鉛直合力の位置は Σ(Rz × 支点の座標) / ΣRz。各荷重ケースの支点ごとの反力は 6.6 による。",
+            font_size=6.5,
         ),
-        Heading(1, "§１３．その他の部材"),
-        Text("小屋組等の検討は別途行い、本書に添付する。"),
-    ]
+        Heading(3, "12.1.2 支点ごとの鉛直反力の最大・最小"),
+        Table(
+            columns=(Column("節点", 0.6), Column("層", 0.6), Column("Y軸", 0.6), Column("X軸", 0.6),
+                     Column("最大 Rz (kN)"), Column("荷重ケース", 1.5), Column("最小 Rz (kN)"), Column("荷重ケース", 1.5),
+                     Column("最大水平反力 (kN)", 1.1)),
+            rows=_support_envelope_rows(ctx, cases),
+            note="Rz は上向き（支点が建物を支える向き）を正とする。* は引抜き（負の反力）を示す。",
+            font_size=6.3,
+        ),
+    ] + _other_members_chapter(ctx)
 
 
 def chapter_findings(ctx):
@@ -699,7 +938,10 @@ def chapter_findings(ctx):
         conclusion = "検定比が 1.0 を超える部材、または制限値を超える部材がある（最大 {0}）。断面、荷重および条件を見直すこと。".format(fmt(wood.max_ratio, 3))
     else:
         conclusion = "未検定の部材または未確認の項目がある。§３および§７を確認すること。"
-    blocks = [Heading(1, "§１４．総合所見"), Text(conclusion)]
+    blocks = [Heading(1, "§１４．総合所見")] + note_blocks(ctx, 14) + [Text(conclusion)]
+    attached = {c.reference for c in wood.element_checks if c.method == wood_checks.CHECK_ATTACHMENT} if wood else set()
+    if attached:
+        blocks.append(Text("別添で検定する部材がある（{0}）。".format("、".join(sorted(attached)))))
     if ctx.foundation is not None:
         foundation = ctx.foundation
         text = {"OK": "基礎の接地圧および転倒の検討は満足する", "NG": "基礎の接地圧または転倒の検討を満足しない項目がある", "WARN": "基礎の検討に未確認の項目がある"}[foundation.status]
@@ -715,15 +957,24 @@ def chapter_findings(ctx):
 
 
 def chapter_echo(ctx):
+    """§15; report.include_echo false leaves it out, echo_comments false drops the # lines."""
+
+    report = ctx.project.report
+    if not report.include_echo:
+        return []
     if not ctx.dat_lines:
         return [Heading(1, "§１５．エコーデータ"), Text("入力ファイルを読み込めなかったため省略する。")]
-    return [
-        Heading(1, "§１５．エコーデータ"),
-        Heading(2, "構造解析データファイル"),
-        Table(
-            columns=(Column("", 0.5), Column("", 10.0, "left")),
-            rows=tuple((str(i + 1), line) for i, line in enumerate(ctx.dat_lines)),
-            show_header=False,
-            font_size=6.0,
-        ),
-    ]
+    rows = tuple(
+        (str(i + 1), line) for i, line in enumerate(ctx.dat_lines)
+        if report.echo_comments or not line.lstrip().startswith("#")
+    )
+    blocks = [Heading(1, "§１５．エコーデータ")] + note_blocks(ctx, 15) + [Heading(2, "構造解析データファイル")]
+    if not report.echo_comments:
+        blocks.append(Text("コメント行（# で始まる行）は省略した。左の数字は入力ファイルの行番号。", size=7.5))
+    blocks.append(Table(
+        columns=(Column("", 0.5), Column("", 10.0, "left")),
+        rows=rows,
+        show_header=False,
+        font_size=6.0,
+    ))
+    return blocks

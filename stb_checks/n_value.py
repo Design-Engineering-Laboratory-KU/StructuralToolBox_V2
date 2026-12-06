@@ -98,6 +98,11 @@ class ColumnNValue:
     n: float
     joint: str                     # (い)〜(ぬ), or "要検討" above 5.6
     required_kN: float
+    # columns[].uplift_kN: the uplift of the frame analysis. joint and required_kN
+    # are then for the larger of it and the N値 requirement (n_required_kN).
+    analysis_uplift_kN: Optional[float] = None
+    n_required_kN: float = 0.0
+    governed_by_analysis: bool = False
 
 
 @dataclass(frozen=True)
@@ -112,6 +117,22 @@ def select_joint(n: float):
         if n <= limit + 1.0e-9:
             return mark, kn
     return "要検討", N_VALUE_KN * n
+
+
+def select_joint_for_force(force_kN: float):
+    """The lightest joint of 表3-16 whose capacity covers force_kN."""
+
+    for mark, _limit, kn in JOINT_SPECS:
+        if force_kN <= kn + 1.0e-9:
+            return mark, kn
+    return "要検討", force_kN
+
+
+def _analysis_uplift(story, col, overrides):
+    for ov in overrides.get(story, []):
+        if ov.uplift_kN is not None and math.hypot(ov.x - col.x, ov.y - col.y) <= POINT_TOLERANCE_M:
+            return ov.uplift_kN
+    return None
 
 
 def height_factor(height_m: float) -> float:
@@ -238,7 +259,15 @@ def compute_n_values(settings, stories, walls, quasi_exceeds_half, warnings) -> 
                 continue
             governing = max(dirs, key=lambda d: d.n)
             joint, kn = select_joint(governing.n)
+            n_kn = kn
+            uplift = _analysis_uplift(st.name, col, overrides)
+            by_analysis = uplift is not None and uplift > n_kn + 1.0e-9
+            if by_analysis:
+                joint, kn = select_joint_for_force(uplift)
             out[key] = ColumnNValue(
+                analysis_uplift_kN=uplift,
+                n_required_kN=n_kn,
+                governed_by_analysis=by_analysis,
                 story=st.name, x=col.x, y=col.y, name=name,
                 corner=corner, corner_source=corner_src,
                 upper_story_above=above,
@@ -257,6 +286,10 @@ def compute_n_values(settings, stories, walls, quasi_exceeds_half, warnings) -> 
     status = "OK" if all(c.joint != "要検討" for c in columns) else "NG"
     for c in columns:
         if c.joint == "要検討":
+            if c.governed_by_analysis:
+                warnings.append("N値計算: {0}階 ({1:.3f}, {2:.3f}) の解析の引抜き {3:.1f} kN は表3-16の範囲外です。".format(
+                    c.story, c.x, c.y, c.required_kN))
+                continue
             warnings.append("N値計算: {0}階 ({1:.3f}, {2:.3f}) の N={3:.2f} は表3-16の範囲外です（必要耐力 {4:.1f} kN）。".format(
                 c.story, c.x, c.y, c.n, c.required_kN))
     return NValueSummary(columns=tuple(columns), includes_quasi_walls=quasi_exceeds_half, status=status)

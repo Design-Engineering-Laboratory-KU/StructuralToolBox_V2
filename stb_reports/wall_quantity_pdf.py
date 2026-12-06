@@ -45,7 +45,7 @@ FIGURE_MAX_HEIGHT = FRAME_HEIGHT * 0.62
 
 _NUMBERED = re.compile(r"^\d+(\.\d+)*\.?\s+")
 _NUMERIC = re.compile(r"^[-+]?[\d,]*\.?\d+(\s*[*（(].*)?$|^∞$")
-_STATUS_WORDS = ("OK", "NG", "1/2超", "仕様選定済", "要検討", "未検討")
+_STATUS_WORDS = ("OK", "NG", "1/2超", "仕様選定済", "要検討", "未検討", "構造計算による")
 _FULLWIDTH_DIGITS = str.maketrans("0123456789", "０１２３４５６７８９")
 
 

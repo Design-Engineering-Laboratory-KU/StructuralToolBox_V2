@@ -34,7 +34,8 @@ from stb_loads.weight import WeightAggregationResult, aggregate_story_weights
 
 from stb_project import (
     DEFAULT_SEISMIC_RT,
-    DEFAULT_SEISMIC_STEEL_RATIO_ALPHA,
+    is_wood_or_steel_structure,
+    resolve_seismic_alpha,
     DEFAULT_SEISMIC_TC,
     LoadConditionSettings,
     ProjectDefinition,
@@ -288,19 +289,55 @@ def compute_rt_from_period(period_s: float, tc: float) -> float:
     return 1.6 * tc / t
 
 
+def design_height_m(seismic: SeismicLoadSettings, project_stories) -> float:
+    """Building height for the design period: the input value, else the sum of the story heights."""
+
+    if seismic.height_m is not None:
+        return seismic.height_m
+    if not project_stories:
+        return 0.0
+    z_min = min(s.elevation for s in project_stories)
+    z_top = max((s.elevation + s.height) for s in project_stories)
+    return max(0.0, z_top - z_min)
+
+
+def design_period_text(seismic: SeismicLoadSettings, project_stories, structure: str = "") -> str:
+    """How the design period T was obtained (for the reports).
+
+    structure is building.structure; a wood or steel building computed with
+    α = 0 gets a caution, because its T should be 0.03h.
+    """
+
+    if seismic.design_period_s is not None:
+        return "設計用一次固有周期 T = {0:.4f} 秒（入力値）。".format(seismic.design_period_s)
+    h = design_height_m(seismic, project_stories)
+    alpha = resolve_seismic_alpha(seismic, structure)
+    text = (
+        "設計用一次固有周期 T = (0.02 + 0.01α)h = {0:.4f} 秒（略算。h = {1:.3f} m：{2}、α = {3:g}：{4}）。"
+        "固有値解析は行っていない。"
+    ).format(
+        (0.02 + 0.01 * alpha) * h, h,
+        "入力値" if seismic.height_m is not None else "階高の合計", alpha,
+        "入力値" if seismic.steel_ratio_alpha is not None else "構造種別による既定値",
+    )
+    if alpha < 1.0 and is_wood_or_steel_structure(structure):
+        text += (
+            "注：α は木造・鉄骨造の階の高さの比で、木造・鉄骨造の建築物では 1（T = 0.03h = {0:.4f} 秒）。"
+            "load_conditions.seismic.steel_ratio_alpha を確認すること。"
+        ).format(0.03 * h)
+    return text
+
+
 def resolve_non_modal_rt(
     seismic: SeismicLoadSettings,
     project_stories,
     warnings: list,
+    structure: str = "",
 ) -> Tuple[float, float, float]:
-    h_auto = 0.0
-    if project_stories:
-        z_min = min(s.elevation for s in project_stories)
-        z_top = max((s.elevation + s.height) for s in project_stories)
-        h_auto = max(0.0, z_top - z_min)
+    """(Rt, T, Tc). structure is building.structure: it gives α when steel_ratio_alpha is not entered."""
 
-    h = seismic.height_m if seismic.height_m is not None else h_auto
-    alpha = seismic.steel_ratio_alpha if seismic.steel_ratio_alpha is not None else DEFAULT_SEISMIC_STEEL_RATIO_ALPHA
+    h = design_height_m(seismic, project_stories)
+    alpha = resolve_seismic_alpha(seismic, structure)
     tc = seismic.tc if seismic.tc is not None else DEFAULT_SEISMIC_TC
 
     if seismic.design_period_s is not None:
@@ -366,7 +403,9 @@ def compute_seismic_distribution(
 
 
     base_level = resolve_base_story_name(seismic, project_stories)
-    rt, design_period_s, tc = resolve_non_modal_rt(seismic, project_stories, warnings)
+    rt, design_period_s, tc = resolve_non_modal_rt(
+        seismic, project_stories, warnings, getattr(getattr(project, "building", None), "structure", "")
+    )
 
     seismic_masses = load_conditions.seismic_masses
     if seismic_masses:

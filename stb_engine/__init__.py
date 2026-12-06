@@ -7,3 +7,9 @@ from stb_engine.run import (
     run_from_lines,
     run_from_file,
 )
+from stb_engine.results import (
+    member_end_forces_global,
+    member_end_forces_local,
+    membrane_shear_flow,
+    support_reaction,
+)

@@ -28,7 +28,11 @@ SEISMIC_METHOD_DIRECT_DAT = "direct_dat"
 ALLOWED_SEISMIC_METHODS = (SEISMIC_METHOD_AI_DISTRIBUTION, SEISMIC_METHOD_DIRECT_DAT)
 DEFAULT_SEISMIC_RT = 1.0
 DEFAULT_SEISMIC_TC = 0.6
+# α of T = (0.02 + 0.01α)h when steel_ratio_alpha is not given: 1 for a wood or
+# steel building (T = 0.03h), 0 otherwise. See resolve_seismic_alpha.
 DEFAULT_SEISMIC_STEEL_RATIO_ALPHA = 0.0
+WOOD_OR_STEEL_SEISMIC_ALPHA = 1.0
+WOOD_OR_STEEL_STRUCTURES = ("wood", "timber", "steel", "s", "w", "s造", "w造")
 ALLOWED_BASE_MASS_POLICIES = (
     "IGNORE_AT_BASE",
     "LUMP_TO_ABOVE_DIAPHRAGM",
@@ -59,6 +63,16 @@ ALLOWED_WOOD_CONDITION_KINDS = ("beam", "column", "brace")
 ALLOWED_WOOD_JOINT_INTERACTIONS = ("linear", "none")
 DEFAULT_WOOD_JOINT_INTERACTION = "linear"
 DEFAULT_LOAD_COMBINATION_DURATION = "LONG_TERM"
+# span: a beam is checked from support to support. element: each element alone.
+DEFLECTION_METHOD_SPAN = "span"
+DEFLECTION_METHOD_ELEMENT = "element"
+ALLOWED_DEFLECTION_METHODS = (DEFLECTION_METHOD_SPAN, DEFLECTION_METHOD_ELEMENT)
+# all: section reductions apply along the member. ends: only at the i and j ends.
+REDUCTION_AT_ALL = "all"
+REDUCTION_AT_ENDS = "ends"
+ALLOWED_REDUCTION_LOCATIONS = (REDUCTION_AT_ALL, REDUCTION_AT_ENDS)
+FIGURE_LABELS_REPRESENTATIVE = "representative"
+ALLOWED_FIGURE_LABELS = (FIGURE_LABELS_REPRESENTATIVE, "all", "none")
 
 ROUGHNESS_ZB = {"I": 5.0, "II": 5.0, "III": 5.0, "IV": 10.0}
 ROUGHNESS_ZG = {"I": 250.0, "II": 350.0, "III": 450.0, "IV": 550.0}
@@ -95,6 +109,7 @@ PROJECT_JSON_SCHEMA = {
                 "location": {"type": "string"},
                 "use": {"type": "string"},
                 "structure": {"type": "string"},
+                "structure_label": {"type": "string"},
                 "calculation_route": {"type": "string"},
                 "designer": {
                     "type": "object",
@@ -340,6 +355,9 @@ PROJECT_JSON_SCHEMA = {
                                     "slenderness_limit": {"type": "number"},
                                     "check_bearing": {"type": "boolean"},
                                     "bearing_area_loss_mm2": {"type": "number"},
+                                    "bearing_material": {"type": "string"},
+                                    "reduction_at": {"enum": list(ALLOWED_REDUCTION_LOCATIONS)},
+                                    "deflection_amplification_long_term": {"type": "number"},
                                     "deflection_ratio_long_term": {"type": "number"},
                                     "deflection_ratio_long_term_snow": {"type": "number"},
                                     "deflection_ratio_short_term_snow": {"type": "number"},
@@ -353,6 +371,44 @@ PROJECT_JSON_SCHEMA = {
                         "floor_multipliers": {"type": "array", "items": {"type": "object"}},
                         "joint_types": {"type": "array", "items": {"type": "object"}},
                         "joint_assignments": {"type": "array", "items": {"type": "object"}},
+                        "deflection_method": {"enum": list(ALLOWED_DEFLECTION_METHODS)},
+                        "attachment_checks": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["member_class", "reference"],
+                                "properties": {
+                                    "member_class": {"type": "string"},
+                                    "reference": {"type": "string"},
+                                },
+                            },
+                        },
+                    },
+                },
+                "steel": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "materials": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["name", "f"],
+                                "properties": {"name": {"type": "string"}, "f": {"type": "number"}},
+                            },
+                        },
+                    },
+                },
+                "story_drift": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "limit": {"type": "number"},
+                        "include_member_classes": {"type": "array", "items": {"type": "string"}},
+                        "exclude_member_classes": {"type": "array", "items": {"type": "string"}},
+                        "min_height_m": {"type": "number"},
                     },
                 },
             },
@@ -368,6 +424,13 @@ PROJECT_JSON_SCHEMA = {
                 "include_manual_items": {"type": "boolean"},
                 "include_warnings": {"type": "boolean"},
                 "attachments": {"type": "array", "items": {"type": "string"}},
+                "include_echo": {"type": "boolean"},
+                "echo_comments": {"type": "boolean"},
+                "standards": {"type": "array", "items": {"type": "object"}},
+                "material_tables": {"type": "array", "items": {"type": "object"}},
+                "section_marks": {"type": "object"},
+                "chapter_notes": {"type": "array", "items": {"type": "object"}},
+                "figures": {"type": "object"},
             },
         },
     },
@@ -394,6 +457,12 @@ class BuildingInfo:
     structure: str = ""
     calculation_route: str = ""
     designer: DesignerInfo = DesignerInfo()
+    # Shown in reports in place of structure, which the checks read ("wood").
+    structure_label: str = ""
+
+    @property
+    def structure_text(self) -> str:
+        return self.structure_label or self.structure
 
 
 @dataclass(frozen=True)
@@ -421,6 +490,46 @@ class MemberClass:
 
 
 @dataclass(frozen=True)
+class ReportStandard:
+    """One law, notification or standard the design follows."""
+
+    category: str = ""
+    name: str = ""
+    usage: str = ""
+
+
+@dataclass(frozen=True)
+class ReportTable:
+    """A table written by the designer (materials, wall specifications, ...)."""
+
+    title: str
+    columns: Tuple[str, ...]
+    rows: Tuple[Tuple[str, ...], ...]
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class ReportChapterNote:
+    """Text placed under a chapter heading, such as the name of an attachment."""
+
+    chapter: int
+    text: str
+
+
+@dataclass(frozen=True)
+class ReportFigureSettings:
+    # Section names on the plans and elevations of §1: one per straight run of
+    # the same section, on every element, or none.
+    labels: str = FIGURE_LABELS_REPRESENTATIVE
+    # Frame lines to draw as elevations (grid names); empty draws every frame.
+    elevation_frames: Tuple[str, ...] = ()
+
+    @property
+    def is_default(self) -> bool:
+        return self == ReportFigureSettings()
+
+
+@dataclass(frozen=True)
 class ReportSettings:
     title: str = ""
     mode: str = "practice"
@@ -429,6 +538,16 @@ class ReportSettings:
     include_manual_items: bool = True
     include_warnings: bool = True
     attachments: Tuple[str, ...] = ()
+    include_echo: bool = True
+    echo_comments: bool = True
+    standards: Tuple[ReportStandard, ...] = ()
+    material_tables: Tuple[ReportTable, ...] = ()
+    section_marks: Tuple[Tuple[str, str], ...] = ()
+    chapter_notes: Tuple[ReportChapterNote, ...] = ()
+    figures: ReportFigureSettings = ReportFigureSettings()
+
+    def notes_for(self, chapter: int) -> Tuple[str, ...]:
+        return tuple(n.text for n in self.chapter_notes if n.chapter == chapter)
 
 
 @dataclass(frozen=True)
@@ -489,6 +608,14 @@ class WoodMemberCondition:
     deflection_mm_long_term: float = 0.0
     deflection_mm_long_term_snow: float = 0.0
     deflection_mm_short_term_snow: float = 0.0
+    # Material of the sill or beam the column bears on; "" uses the column's own.
+    bearing_material: str = ""
+    reduction_at: str = REDUCTION_AT_ALL
+    # Multiplies the long-term deflection before it is compared with the limit.
+    deflection_amplification_long_term: float = 1.0
+    # Keys written in the project file. A member_class condition overlays only
+    # these on the condition of its kind; None (built in code) replaces it whole.
+    explicit_keys: Optional[Tuple[str, ...]] = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -529,6 +656,14 @@ class WoodFloorMultiplier:
 
 
 @dataclass(frozen=True)
+class AttachmentCheck:
+    """Members checked in an attached document instead of by the program."""
+
+    member_class: str
+    reference: str
+
+
+@dataclass(frozen=True)
 class WoodCheckSettings:
     enabled: bool = False
     load_cases: Tuple[int, ...] = ()
@@ -541,11 +676,43 @@ class WoodCheckSettings:
     joint_assignments: Tuple[WoodJointAssignment, ...] = ()
     joint_interaction: str = DEFAULT_WOOD_JOINT_INTERACTION
     floor_multipliers: Tuple[WoodFloorMultiplier, ...] = ()
+    deflection_method: str = DEFLECTION_METHOD_SPAN
+    attachment_checks: Tuple[AttachmentCheck, ...] = ()
+
+
+@dataclass(frozen=True)
+class SteelMaterialStrength:
+    """Design strength F (N/mm2) of a steel material, matched by its MATE name."""
+
+    name: str
+    f: float
+
+
+@dataclass(frozen=True)
+class SteelCheckSettings:
+    materials: Tuple[SteelMaterialStrength, ...] = ()
+
+
+@dataclass(frozen=True)
+class StoryDriftSettings:
+    """limit is the denominator of the allowed drift angle (200 for 1/200); 0 gives no verdict."""
+
+    limit: float = 0.0
+    include_member_classes: Tuple[str, ...] = ()
+    exclude_member_classes: Tuple[str, ...] = ()
+    # Column pieces shorter than this are not evaluated (short posts under a low eave).
+    min_height_m: float = 0.0
+
+    @property
+    def is_default(self) -> bool:
+        return self == StoryDriftSettings()
 
 
 @dataclass(frozen=True)
 class DesignCheckSettings:
     wood: WoodCheckSettings = field(default_factory=WoodCheckSettings)
+    steel: SteelCheckSettings = field(default_factory=SteelCheckSettings)
+    story_drift: StoryDriftSettings = field(default_factory=StoryDriftSettings)
 
 
 @dataclass(frozen=True)
@@ -582,7 +749,7 @@ class SeismicLoadSettings:
     rt: Optional[float] = None
     design_period_s: Optional[float] = None
     height_m: Optional[float] = None
-    steel_ratio_alpha: float = DEFAULT_SEISMIC_STEEL_RATIO_ALPHA
+    steel_ratio_alpha: Optional[float] = None    # None: from building.structure
     tc: float = DEFAULT_SEISMIC_TC
     base_level: Optional[str] = None
     base_elevation: Optional[float] = None
@@ -599,6 +766,23 @@ class SeismicLoadSettings:
     @property
     def is_direct_dat(self) -> bool:
         return self.method == SEISMIC_METHOD_DIRECT_DAT
+
+
+def resolve_seismic_alpha(seismic, structure: str = "") -> float:
+    """α of the design period: the entered value, else 1 for a wood or steel building and 0 otherwise."""
+
+    if seismic.steel_ratio_alpha is not None:
+        return float(seismic.steel_ratio_alpha)
+    return WOOD_OR_STEEL_SEISMIC_ALPHA if is_wood_or_steel_structure(structure) else DEFAULT_SEISMIC_STEEL_RATIO_ALPHA
+
+
+def is_wood_or_steel_structure(structure) -> bool:
+    """True for building.structure texts such as wood, steel, 木造軸組構法 or 鉄骨造 (not 鉄骨鉄筋コンクリート造)."""
+
+    text = str(structure or "").strip().lower()
+    if text in WOOD_OR_STEEL_STRUCTURES or "木造" in text or "wood" in text:
+        return True
+    return ("鉄骨" in text and "鉄筋" not in text) or text.startswith("steel")
 
 
 def resolve_seismic_c0_z(seismic: SeismicLoadSettings):
@@ -1033,9 +1217,7 @@ class ProjectDefinition:
                 }
                 for c in self.member_classes
             ],
-            "design_checks": {
-                "wood": _wood_settings_to_dict(self.design_checks.wood),
-            },
+            "design_checks": _design_checks_to_dict(self.design_checks),
             "load_conditions": {
                 "seismic": _seismic_settings_to_dict(self.load_conditions.seismic),
                 "diaphragms": [
@@ -1071,8 +1253,9 @@ class ProjectDefinition:
                 "include_warnings": self.report.include_warnings,
             },
         }
-        if self.report.attachments:
-            out["report"]["attachments"] = list(self.report.attachments)
+        if self.building.structure_label:
+            out["building"]["structure_label"] = self.building.structure_label
+        out["report"].update(_report_extras_to_dict(self.report))
         if not self.foundation.is_default:
             from stb_project.foundation_settings import foundation_settings_to_dict
             out["foundation"] = foundation_settings_to_dict(self.foundation)
@@ -1080,6 +1263,53 @@ class ProjectDefinition:
             from stb_project.wall_quantity_settings import wall_quantity_settings_to_dict
             out["wall_quantity"] = wall_quantity_settings_to_dict(self.wall_quantity)
         return out
+
+
+def _design_checks_to_dict(checks: DesignCheckSettings):
+    out = {"wood": _wood_settings_to_dict(checks.wood)}
+    if checks.steel.materials:
+        out["steel"] = {"materials": [asdict(m) for m in checks.steel.materials]}
+    drift = checks.story_drift
+    if not drift.is_default:
+        out["story_drift"] = {}
+        if drift.limit:
+            out["story_drift"]["limit"] = drift.limit
+        if drift.include_member_classes:
+            out["story_drift"]["include_member_classes"] = list(drift.include_member_classes)
+        if drift.exclude_member_classes:
+            out["story_drift"]["exclude_member_classes"] = list(drift.exclude_member_classes)
+        if drift.min_height_m:
+            out["story_drift"]["min_height_m"] = drift.min_height_m
+    return out
+
+
+def _report_extras_to_dict(report: ReportSettings):
+    """Optional report keys; they stay out of the file until used."""
+
+    out = {}
+    if report.attachments:
+        out["attachments"] = list(report.attachments)
+    if not report.include_echo:
+        out["include_echo"] = False
+    if not report.echo_comments:
+        out["echo_comments"] = False
+    if report.standards:
+        out["standards"] = [asdict(s) for s in report.standards]
+    if report.material_tables:
+        out["material_tables"] = [
+            {"title": t.title, "columns": list(t.columns), "rows": [list(r) for r in t.rows], "note": t.note}
+            for t in report.material_tables
+        ]
+    if report.section_marks:
+        out["section_marks"] = dict(report.section_marks)
+    if report.chapter_notes:
+        out["chapter_notes"] = [asdict(n) for n in report.chapter_notes]
+    if not report.figures.is_default:
+        out["figures"] = {
+            "labels": report.figures.labels,
+            "elevation_frames": list(report.figures.elevation_frames),
+        }
+    return out
 
 
 def _seismic_settings_to_dict(seismic: SeismicLoadSettings):
@@ -1090,7 +1320,7 @@ def _seismic_settings_to_dict(seismic: SeismicLoadSettings):
         and seismic.rt is None
         and seismic.design_period_s is None
         and seismic.height_m is None
-        and abs(seismic.steel_ratio_alpha - DEFAULT_SEISMIC_STEEL_RATIO_ALPHA) <= 1.0e-12
+        and seismic.steel_ratio_alpha is None
         and abs(seismic.tc - DEFAULT_SEISMIC_TC) <= 1.0e-12
         and seismic.base_level is None
         and seismic.base_elevation is None
@@ -1140,7 +1370,7 @@ def _seismic_settings_to_dict(seismic: SeismicLoadSettings):
         out["design_period_s"] = seismic.design_period_s
     if seismic.height_m is not None:
         out["height_m"] = seismic.height_m
-    if abs(seismic.steel_ratio_alpha - DEFAULT_SEISMIC_STEEL_RATIO_ALPHA) > 1.0e-12:
+    if seismic.steel_ratio_alpha is not None:
         out["steel_ratio_alpha"] = seismic.steel_ratio_alpha
     if abs(seismic.tc - DEFAULT_SEISMIC_TC) > 1.0e-12:
         out["tc"] = seismic.tc
@@ -1247,7 +1477,7 @@ def _parse_building(raw):
     _require_type(raw, dict, "project.building")
     _reject_unknown(
         raw,
-        ["name", "location", "use", "structure", "calculation_route", "designer"],
+        ["name", "location", "use", "structure", "structure_label", "calculation_route", "designer"],
         "project.building",
     )
     designer_raw = raw.get("designer", {})
@@ -1271,6 +1501,7 @@ def _parse_building(raw):
         structure=_optional_string(raw, "structure", "project.building"),
         calculation_route=_optional_string(raw, "calculation_route", "project.building"),
         designer=designer,
+        structure_label=_optional_string(raw, "structure_label", "project.building"),
     )
 
 
@@ -1345,7 +1576,11 @@ def _parse_report(raw):
     _require_type(raw, dict, "project.report")
     _reject_unknown(
         raw,
-        ["title", "mode", "language", "format", "include_manual_items", "include_warnings", "attachments"],
+        [
+            "title", "mode", "language", "format", "include_manual_items", "include_warnings", "attachments",
+            "include_echo", "echo_comments", "standards", "material_tables", "section_marks", "chapter_notes",
+            "figures",
+        ],
         "project.report",
     )
     mode = _optional_string(raw, "mode", "project.report", default="practice")
@@ -1362,13 +1597,148 @@ def _parse_report(raw):
         include_manual_items=_optional_bool(raw, "include_manual_items", "project.report", default=True),
         include_warnings=_optional_bool(raw, "include_warnings", "project.report", default=True),
         attachments=_parse_string_list(raw.get("attachments", []), "project.report.attachments"),
+        include_echo=_optional_bool(raw, "include_echo", "project.report", default=True),
+        echo_comments=_optional_bool(raw, "echo_comments", "project.report", default=True),
+        standards=_parse_report_standards(raw.get("standards", [])),
+        material_tables=_parse_report_tables(raw.get("material_tables", [])),
+        section_marks=_parse_section_marks(raw.get("section_marks", {})),
+        chapter_notes=_parse_chapter_notes(raw.get("chapter_notes", [])),
+        figures=_parse_report_figures(raw.get("figures", {})),
+    )
+
+
+def _parse_report_standards(raw):
+    path = "project.report.standards"
+    _require_type(raw, list, path)
+    out = []
+    for idx, item in enumerate(raw):
+        item_path = path + "[" + str(idx) + "]"
+        _require_type(item, dict, item_path)
+        _reject_unknown(item, ["category", "name", "usage"], item_path)
+        out.append(ReportStandard(
+            category=_optional_string(item, "category", item_path),
+            name=_required_string(item, "name", item_path),
+            usage=_optional_string(item, "usage", item_path),
+        ))
+    return tuple(out)
+
+
+def _parse_report_tables(raw):
+    path = "project.report.material_tables"
+    _require_type(raw, list, path)
+    out = []
+    for idx, item in enumerate(raw):
+        item_path = path + "[" + str(idx) + "]"
+        _require_type(item, dict, item_path)
+        _reject_unknown(item, ["title", "columns", "rows", "note"], item_path)
+        columns = _parse_string_list(_required(item, "columns", item_path), item_path + ".columns")
+        if not columns:
+            raise ProjectSchemaError(item_path + ".columns must not be empty")
+        rows_raw = item.get("rows", [])
+        _require_type(rows_raw, list, item_path + ".rows")
+        rows = []
+        for row_idx, row in enumerate(rows_raw):
+            row_path = item_path + ".rows[" + str(row_idx) + "]"
+            _require_type(row, list, row_path)
+            if len(row) != len(columns):
+                raise ProjectSchemaError(row_path + " must have " + str(len(columns)) + " cells")
+            if any(type(cell) not in (str, int, float) for cell in row):
+                raise ProjectSchemaError(row_path + " cells must be strings or numbers")
+            rows.append(tuple(str(cell) for cell in row))
+        out.append(ReportTable(
+            title=_required_string(item, "title", item_path),
+            columns=columns,
+            rows=tuple(rows),
+            note=_optional_string(item, "note", item_path),
+        ))
+    return tuple(out)
+
+
+def _parse_section_marks(raw):
+    path = "project.report.section_marks"
+    _require_type(raw, dict, path)
+    for name, mark in raw.items():
+        if type(mark) is not str:
+            raise ProjectSchemaError(path + "." + str(name) + " must be a string")
+    return tuple((str(name), mark) for name, mark in raw.items())
+
+
+def _parse_chapter_notes(raw):
+    path = "project.report.chapter_notes"
+    _require_type(raw, list, path)
+    out = []
+    for idx, item in enumerate(raw):
+        item_path = path + "[" + str(idx) + "]"
+        _require_type(item, dict, item_path)
+        _reject_unknown(item, ["chapter", "text"], item_path)
+        chapter = item.get("chapter")
+        if type(chapter) is not int or not 1 <= chapter <= 15:
+            raise ProjectSchemaError(item_path + ".chapter must be an integer from 1 to 15")
+        out.append(ReportChapterNote(chapter=chapter, text=_required_string(item, "text", item_path)))
+    return tuple(out)
+
+
+def _parse_report_figures(raw):
+    path = "project.report.figures"
+    _require_type(raw, dict, path)
+    _reject_unknown(raw, ["labels", "elevation_frames"], path)
+    labels = _optional_string(raw, "labels", path, default=FIGURE_LABELS_REPRESENTATIVE)
+    if labels not in ALLOWED_FIGURE_LABELS:
+        raise ProjectSchemaError(path + ".labels is not supported: " + labels)
+    return ReportFigureSettings(
+        labels=labels,
+        elevation_frames=_parse_string_list(raw.get("elevation_frames", []), path + ".elevation_frames"),
     )
 
 
 def _parse_design_checks(raw):
     _require_type(raw, dict, "project.design_checks")
-    _reject_unknown(raw, ["wood"], "project.design_checks")
-    return DesignCheckSettings(wood=_parse_wood_check_settings(raw.get("wood", {})))
+    _reject_unknown(raw, ["wood", "steel", "story_drift"], "project.design_checks")
+    return DesignCheckSettings(
+        wood=_parse_wood_check_settings(raw.get("wood", {})),
+        steel=_parse_steel_check_settings(raw.get("steel", {})),
+        story_drift=_parse_story_drift_settings(raw.get("story_drift", {})),
+    )
+
+
+def _parse_steel_check_settings(raw):
+    path = "project.design_checks.steel"
+    _require_type(raw, dict, path)
+    _reject_unknown(raw, ["materials"], path)
+    materials_raw = raw.get("materials", [])
+    _require_type(materials_raw, list, path + ".materials")
+    out = []
+    for idx, item in enumerate(materials_raw):
+        item_path = path + ".materials[" + str(idx) + "]"
+        _require_type(item, dict, item_path)
+        _reject_unknown(item, ["name", "f"], item_path)
+        strength = _required_number(item, "f", item_path)
+        if strength <= 0.0:
+            raise ProjectSchemaError(item_path + ".f must be positive")
+        out.append(SteelMaterialStrength(name=_required_string(item, "name", item_path).strip(), f=strength))
+    return SteelCheckSettings(materials=tuple(out))
+
+
+def _parse_story_drift_settings(raw):
+    path = "project.design_checks.story_drift"
+    _require_type(raw, dict, path)
+    _reject_unknown(raw, ["limit", "include_member_classes", "exclude_member_classes", "min_height_m"], path)
+    limit = _optional_number(raw, "limit", path, default=0.0)
+    if limit < 0.0:
+        raise ProjectSchemaError(path + ".limit must not be negative")
+    min_height = _optional_number(raw, "min_height_m", path, default=0.0)
+    if min_height < 0.0:
+        raise ProjectSchemaError(path + ".min_height_m must not be negative")
+    return StoryDriftSettings(
+        limit=limit,
+        min_height_m=min_height,
+        include_member_classes=_parse_string_list(
+            raw.get("include_member_classes", []), path + ".include_member_classes"
+        ),
+        exclude_member_classes=_parse_string_list(
+            raw.get("exclude_member_classes", []), path + ".exclude_member_classes"
+        ),
+    )
 
 
 def _seismic_mass_entry_to_dict(entry: SeismicMassEntry):
@@ -1822,13 +2192,10 @@ def _parse_seismic_load_settings(raw):
         if height_m < 0.0:
             raise ProjectSchemaError("project.load_conditions.seismic.height_m must be non-negative")
 
-    steel_ratio_alpha = _optional_number(
-        raw,
-        "steel_ratio_alpha",
-        "project.load_conditions.seismic",
-        default=DEFAULT_SEISMIC_STEEL_RATIO_ALPHA,
-    )
-    if steel_ratio_alpha < 0.0 or steel_ratio_alpha > 1.0:
+    steel_ratio_alpha = None
+    if raw.get("steel_ratio_alpha") is not None:
+        steel_ratio_alpha = _optional_number(raw, "steel_ratio_alpha", "project.load_conditions.seismic", default=0.0)
+    if steel_ratio_alpha is not None and (steel_ratio_alpha < 0.0 or steel_ratio_alpha > 1.0):
         raise ProjectSchemaError("project.load_conditions.seismic.steel_ratio_alpha must be within [0,1]")
 
     tc = _optional_number(raw, "tc", "project.load_conditions.seismic", default=DEFAULT_SEISMIC_TC)
@@ -2058,7 +2425,7 @@ def _wood_settings_to_dict(wood):
             for m in wood.materials
         ]
     if wood.conditions:
-        out["conditions"] = [asdict(c) for c in wood.conditions]
+        out["conditions"] = [_wood_condition_to_dict(c) for c in wood.conditions]
     if wood.joint_types:
         out["joint_types"] = [{k: v for k, v in asdict(j).items() if v is not None} for j in wood.joint_types]
     if wood.joint_assignments:
@@ -2069,7 +2436,22 @@ def _wood_settings_to_dict(wood):
         out["floor_multipliers"] = [asdict(f) for f in wood.floor_multipliers]
     if wood.joint_interaction != DEFAULT_WOOD_JOINT_INTERACTION:
         out["joint_interaction"] = wood.joint_interaction
+    if wood.deflection_method != DEFLECTION_METHOD_SPAN:
+        out["deflection_method"] = wood.deflection_method
+    if wood.attachment_checks:
+        out["attachment_checks"] = [asdict(a) for a in wood.attachment_checks]
     return out
+
+
+def _wood_condition_to_dict(condition):
+    """Only the keys the file had, so a saved member_class condition still overlays its kind."""
+
+    values = asdict(condition)
+    explicit = values.pop("explicit_keys")
+    if explicit is None:
+        return values
+    target = "kind" if condition.kind else "member_class"
+    return {key: values[key] for key in (target,) + tuple(explicit)}
 
 
 def _parse_wood_check_settings(raw):
@@ -2088,9 +2470,16 @@ def _parse_wood_check_settings(raw):
             "joint_assignments",
             "joint_interaction",
             "floor_multipliers",
+            "deflection_method",
+            "attachment_checks",
         ],
         "project.design_checks.wood",
     )
+    deflection_method = _optional_string(
+        raw, "deflection_method", "project.design_checks.wood", default=DEFLECTION_METHOD_SPAN
+    )
+    if deflection_method not in ALLOWED_DEFLECTION_METHODS:
+        raise ProjectSchemaError("project.design_checks.wood.deflection_method is not supported: " + deflection_method)
     allowable = _parse_wood_allowable_stresses(raw.get("allowable_stresses", {}))
     joint_types = _parse_wood_joint_types(raw.get("joint_types", []))
     joint_interaction = _optional_string(
@@ -2115,7 +2504,24 @@ def _parse_wood_check_settings(raw):
         joint_assignments=_parse_wood_joint_assignments(raw.get("joint_assignments", []), joint_types),
         joint_interaction=joint_interaction,
         floor_multipliers=_parse_wood_floor_multipliers(raw.get("floor_multipliers", [])),
+        deflection_method=deflection_method,
+        attachment_checks=_parse_attachment_checks(raw.get("attachment_checks", [])),
     )
+
+
+def _parse_attachment_checks(raw):
+    path = "project.design_checks.wood.attachment_checks"
+    _require_type(raw, list, path)
+    out = []
+    for idx, item in enumerate(raw):
+        item_path = path + "[" + str(idx) + "]"
+        _require_type(item, dict, item_path)
+        _reject_unknown(item, ["member_class", "reference"], item_path)
+        out.append(AttachmentCheck(
+            member_class=_required_string(item, "member_class", item_path).strip(),
+            reference=_required_string(item, "reference", item_path).strip(),
+        ))
+    return tuple(out)
 
 
 def _parse_wood_load_case_durations(raw):
@@ -2207,7 +2613,9 @@ _WOOD_CONDITION_POSITIVE_KEYS = (
     "buckling_factor_y",
     "buckling_factor_z",
     "lateral_buckling_coefficient",
+    "deflection_amplification_long_term",
 )
+_WOOD_CONDITION_OTHER_KEYS = ("biaxial_bending", "check_bearing", "bearing_material", "reduction_at")
 
 
 def _parse_wood_conditions(raw):
@@ -2220,7 +2628,8 @@ def _parse_wood_conditions(raw):
         _require_type(item, dict, item_path)
         _reject_unknown(
             item,
-            ["kind", "member_class", "biaxial_bending", "check_bearing"]
+            ["kind", "member_class"]
+            + list(_WOOD_CONDITION_OTHER_KEYS)
             + list(_WOOD_CONDITION_PERCENT_KEYS)
             + list(_WOOD_CONDITION_NON_NEGATIVE_KEYS)
             + list(_WOOD_CONDITION_POSITIVE_KEYS),
@@ -2232,6 +2641,9 @@ def _parse_wood_conditions(raw):
             raise ProjectSchemaError(item_path + " requires exactly one of kind or member_class")
         if kind and kind not in ALLOWED_WOOD_CONDITION_KINDS:
             raise ProjectSchemaError(item_path + ".kind is not supported: " + kind)
+        reduction_at = _optional_string(item, "reduction_at", item_path, default=REDUCTION_AT_ALL)
+        if reduction_at not in ALLOWED_REDUCTION_LOCATIONS:
+            raise ProjectSchemaError(item_path + ".reduction_at is not supported: " + reduction_at)
 
         numbers = {}
         for key in _WOOD_CONDITION_PERCENT_KEYS:
@@ -2255,6 +2667,9 @@ def _parse_wood_conditions(raw):
             member_class=member_class,
             biaxial_bending=_optional_bool(item, "biaxial_bending", item_path, default=defaults.biaxial_bending),
             check_bearing=_optional_bool(item, "check_bearing", item_path, default=defaults.check_bearing),
+            bearing_material=_optional_string(item, "bearing_material", item_path).strip(),
+            reduction_at=reduction_at,
+            explicit_keys=tuple(key for key in item if key not in ("kind", "member_class")),
             **numbers,
         ))
     return tuple(out)

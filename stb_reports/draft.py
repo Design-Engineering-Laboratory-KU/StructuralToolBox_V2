@@ -121,7 +121,7 @@ def render_confirmation_draft_markdown(
         ("物件名", project.building.name),
         ("所在地", project.building.location),
         ("用途", project.building.use),
-        ("構造種別", project.building.structure),
+        ("構造種別", project.building.structure_text),
         ("計算ルート", project.building.calculation_route),
         ("設計者", project.building.designer.name),
         ("資格", project.building.designer.qualification),
@@ -277,19 +277,27 @@ def render_confirmation_draft_markdown(
     lines.append("")
     lines.append("### 層間変形角（階最大）")
     lines.append("")
+    lines.append("δ は柱の階ごとの区間（上下に連なる要素を 1 本とし、床のレベルの節点で区切る）の上下の節点の水平変位の差、h はその節点の高さの差。階をまたぐ部材は含めない。"
+                 "基準（design_checks.story_drift.limit）が未入力のとき、判定は「-」。")
+    lines.append("")
     lines.extend(_dict_table(
-        ("story", "direction", "load_case", "element_id", "drift_m", "height_m", "drift_angle", "inverse_ratio", "status"),
+        ("story", "direction", "load_case", "element_id", "member_class", "lower_z", "upper_z", "drift_m", "height_m",
+         "drift_angle", "inverse_ratio", "limit", "status"),
         [r for r in indices.tables["story_drifts"] if r.get("is_story_max")],
         {
             "story": "階",
             "direction": "方向",
             "load_case": "LC",
             "element_id": "部材",
+            "member_class": "部材分類",
+            "lower_z": "下端 Z m",
+            "upper_z": "上端 Z m",
             "drift_m": "δ m",
             "height_m": "h m",
             "drift_angle": "δ/h",
             "inverse_ratio": "逆数",
-            "status": "状態",
+            "limit": "基準の逆数",
+            "status": "判定",
         },
     ))
     lines.append("")
@@ -601,7 +609,9 @@ def _collect_warnings_from_summaries(practice, wood, project, mdl=None, indices=
         warnings.extend(wood.warnings)
     if project.report.mode != "practice":
         warnings.append("Report mode is {0}; confirmation draft assumes practice mode.".format(project.report.mode))
-    return tuple(warnings)
+    from stb_reports.warning_text import localize_all
+
+    return localize_all(warnings, project.report.language)
 
 
 def _analysis_summary(mdl, analysis_text):

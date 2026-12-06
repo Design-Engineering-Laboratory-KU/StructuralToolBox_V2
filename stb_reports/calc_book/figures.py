@@ -335,6 +335,23 @@ def _nodes_of(members):
     return tuple(seen.values())
 
 
+def _sloped_members(ctx, members):
+    """Rafters and other inclined beams, which lie on no floor level."""
+
+    not_beams = set()
+    for member_class in ctx.project.member_classes:
+        if member_class.kind != "beam":
+            not_beams.update(member_class.element_ids)
+    out = []
+    for e in members:
+        if ctx.naming.kind(e) in (KIND_BEAM, KIND_COLUMN) or e.id in not_beams:
+            continue
+        run = ((e.n1.x - e.n0.x) ** 2 + (e.n1.y - e.n0.y) ** 2) ** 0.5
+        if run > abs(e.n1.z - e.n0.z):          # flatter than 45 degrees
+            out.append(e)
+    return tuple(out)
+
+
 def plan_views(ctx) -> List[View]:
     naming = ctx.naming
     axes = ViewAxes(0, 1, (0.0, 0.0, 1.0), tuple(naming.x_grids), tuple(naming.y_grids))
@@ -348,7 +365,46 @@ def plan_views(ctx) -> List[View]:
         if level_members or nodes:
             unique = {id(n): n for n in list(_nodes_of(level_members)) + nodes}
             out.append(View(name + "層", axes, level_members, (), tuple(unique.values())))
+    sloped = _sloped_members(ctx, members)
+    if sloped:
+        out.append(View("勾配のある梁（屋根面）", axes, sloped, (), _nodes_of(sloped)))
     return out
+
+
+def representative_members(members):
+    """One element of each straight run of the same section: the one nearest its middle.
+
+    A beam split by joists is many short elements; labelling each piles the
+    names on top of one another.
+    """
+
+    lines = {}
+    for e in members:
+        dx, dy, dz = e.n1.x - e.n0.x, e.n1.y - e.n0.y, e.n1.z - e.n0.z
+        length = (dx * dx + dy * dy + dz * dz) ** 0.5
+        if length <= LEVEL_TOLERANCE:
+            continue
+        d = (dx / length, dy / length, dz / length)
+        if d < (0.0, 0.0, 0.0):                  # one direction per line
+            d = (-d[0], -d[1], -d[2])
+        along = e.n0.x * d[0] + e.n0.y * d[1] + e.n0.z * d[2]
+        foot = (e.n0.x - along * d[0], e.n0.y - along * d[1], e.n0.z - along * d[2])
+        key = (e.sec.name, tuple(round(v, 3) for v in d), tuple(round(v, 2) for v in foot))
+        end = e.n1.x * d[0] + e.n1.y * d[1] + e.n1.z * d[2]
+        lines.setdefault(key, []).append((min(along, end), max(along, end), e))
+
+    chosen = set()
+    for items in lines.values():
+        items.sort(key=lambda item: item[0])
+        run = [items[0]]
+        for item in items[1:] + [None]:
+            if item is not None and item[0] <= run[-1][1] + LEVEL_TOLERANCE:
+                run.append(item)
+                continue
+            middle = 0.5 * (run[0][0] + run[-1][1])
+            chosen.add(id(min(run, key=lambda r: abs(0.5 * (r[0] + r[1]) - middle))[2]))
+            run = [item]
+    return chosen
 
 
 def _frame_view(ctx, title, axes, members, auxiliary):
@@ -356,17 +412,24 @@ def _frame_view(ctx, title, axes, members, auxiliary):
 
 
 def elevation_views(ctx) -> List[View]:
+    """Frame elevations; report.figures.elevation_frames limits them to the named grid lines."""
+
     naming = ctx.naming
     members = ctx.real_members()
     generated = [e for e in ctx.mdl.elms if getattr(e, "auto_generated", False)]
+    wanted = set(ctx.project.report.figures.elevation_frames)
     out = []
     for y, name in naming.y_grids:
+        if wanted and name not in wanted:
+            continue
         axes = ViewAxes(0, 2, (0.0, 1.0, 0.0), tuple(naming.x_grids), tuple(naming.levels))
         inside = [e for e in members if _near(e.n0.y, y) and _near(e.n1.y, y)]
         if inside:
             aux = [e for e in generated if _near(e.n0.y, y) and _near(e.n1.y, y)]
             out.append(_frame_view(ctx, name + "通り", axes, inside, aux))
     for x, name in naming.x_grids:
+        if wanted and name not in wanted:
+            continue
         axes = ViewAxes(1, 2, (1.0, 0.0, 0.0), tuple(naming.y_grids), tuple(naming.levels))
         inside = [e for e in members if _near(e.n0.x, x) and _near(e.n1.x, x)]
         if inside:
@@ -382,14 +445,22 @@ def report_load_cases(ctx):
     return chosen or available
 
 
-def _section_name(e):
-    return e.sec.name
+def _section_label(ctx, view):
+    """Label function for a view, following report.figures.labels."""
+
+    mode = ctx.project.report.figures.labels
+    if mode == "none":
+        return None
+    if mode == "all":
+        return lambda e: e.sec.name
+    chosen = representative_members(view.members)
+    return lambda e: e.sec.name if id(e) in chosen else ""
 
 
 def plan_chapter(ctx):
     blocks = [Heading(2, "1.2 略伏図"), Heading(3, "1.2.1 略伏図")]
     blocks.extend(
-        Figure(FIGURE_HEIGHT, _model_painter(v, _section_name), title=v.title) for v in plan_views(ctx)
+        Figure(FIGURE_HEIGHT, _model_painter(v, _section_label(ctx, v)), title=v.title) for v in plan_views(ctx)
     )
     return blocks
 
@@ -397,7 +468,7 @@ def plan_chapter(ctx):
 def elevation_chapter(ctx):
     blocks = [Heading(2, "1.3 略軸組図"), Heading(3, "1.3.1 略軸組図")]
     blocks.extend(
-        Figure(FIGURE_HEIGHT, _model_painter(v, _section_name), title=v.title) for v in elevation_views(ctx)
+        Figure(FIGURE_HEIGHT, _model_painter(v, _section_label(ctx, v)), title=v.title) for v in elevation_views(ctx)
     )
     return blocks
 
