@@ -67,6 +67,12 @@ DEFAULT_LOAD_COMBINATION_DURATION = "LONG_TERM"
 DEFLECTION_METHOD_SPAN = "span"
 DEFLECTION_METHOD_ELEMENT = "element"
 ALLOWED_DEFLECTION_METHODS = (DEFLECTION_METHOD_SPAN, DEFLECTION_METHOD_ELEMENT)
+# Where a cantilever's deflection is measured from: the displaced support
+# (tip displacement minus support displacement) or the tangent at the support
+# (the rigid-body rotation of the back span is taken out).
+CANTILEVER_FROM_SUPPORT = "support"
+CANTILEVER_FROM_TANGENT = "tangent"
+ALLOWED_CANTILEVER_REFERENCES = (CANTILEVER_FROM_SUPPORT, CANTILEVER_FROM_TANGENT)
 # all: section reductions apply along the member. ends: only at the i and j ends.
 REDUCTION_AT_ALL = "all"
 REDUCTION_AT_ENDS = "ends"
@@ -358,6 +364,7 @@ PROJECT_JSON_SCHEMA = {
                                     "bearing_material": {"type": "string"},
                                     "reduction_at": {"enum": list(ALLOWED_REDUCTION_LOCATIONS)},
                                     "deflection_amplification_long_term": {"type": "number"},
+                                    "deflection_method": {"enum": [""] + list(ALLOWED_DEFLECTION_METHODS)},
                                     "deflection_ratio_long_term": {"type": "number"},
                                     "deflection_ratio_long_term_snow": {"type": "number"},
                                     "deflection_ratio_short_term_snow": {"type": "number"},
@@ -372,6 +379,12 @@ PROJECT_JSON_SCHEMA = {
                         "joint_types": {"type": "array", "items": {"type": "object"}},
                         "joint_assignments": {"type": "array", "items": {"type": "object"}},
                         "deflection_method": {"enum": list(ALLOWED_DEFLECTION_METHODS)},
+                        "deflection_span_groups": {
+                            "type": "array",
+                            "items": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "deflection_cantilever_reference": {"enum": list(ALLOWED_CANTILEVER_REFERENCES)},
+                        "deflection_min_cantilever_mm": {"type": "number"},
                         "attachment_checks": {
                             "type": "array",
                             "items": {
@@ -613,6 +626,8 @@ class WoodMemberCondition:
     reduction_at: str = REDUCTION_AT_ALL
     # Multiplies the long-term deflection before it is compared with the limit.
     deflection_amplification_long_term: float = 1.0
+    # "span" or "element" for these members; "" follows design_checks.wood.deflection_method.
+    deflection_method: str = ""
     # Keys written in the project file. A member_class condition overlays only
     # these on the condition of its kind; None (built in code) replaces it whole.
     explicit_keys: Optional[Tuple[str, ...]] = field(default=None, compare=False)
@@ -676,7 +691,14 @@ class WoodCheckSettings:
     joint_assignments: Tuple[WoodJointAssignment, ...] = ()
     joint_interaction: str = DEFAULT_WOOD_JOINT_INTERACTION
     floor_multipliers: Tuple[WoodFloorMultiplier, ...] = ()
-    deflection_method: str = DEFLECTION_METHOD_SPAN
+    # "element": each element between nodes on its own (the default).
+    # "span": support to support, see stb_checks/beam_spans.py.
+    deflection_method: str = DEFLECTION_METHOD_ELEMENT
+    # Member classes (names or patterns) whose elements form one beam for the span method.
+    deflection_span_groups: Tuple[Tuple[str, ...], ...] = ()
+    deflection_cantilever_reference: str = CANTILEVER_FROM_SUPPORT
+    # Cantilevers shorter than this are not checked for deflection (span method).
+    deflection_min_cantilever_mm: float = 0.0
     attachment_checks: Tuple[AttachmentCheck, ...] = ()
 
 
@@ -2436,8 +2458,14 @@ def _wood_settings_to_dict(wood):
         out["floor_multipliers"] = [asdict(f) for f in wood.floor_multipliers]
     if wood.joint_interaction != DEFAULT_WOOD_JOINT_INTERACTION:
         out["joint_interaction"] = wood.joint_interaction
-    if wood.deflection_method != DEFLECTION_METHOD_SPAN:
+    if wood.deflection_method != DEFLECTION_METHOD_ELEMENT:
         out["deflection_method"] = wood.deflection_method
+    if wood.deflection_span_groups:
+        out["deflection_span_groups"] = [list(group) for group in wood.deflection_span_groups]
+    if wood.deflection_cantilever_reference != CANTILEVER_FROM_SUPPORT:
+        out["deflection_cantilever_reference"] = wood.deflection_cantilever_reference
+    if wood.deflection_min_cantilever_mm:
+        out["deflection_min_cantilever_mm"] = wood.deflection_min_cantilever_mm
     if wood.attachment_checks:
         out["attachment_checks"] = [asdict(a) for a in wood.attachment_checks]
     return out
@@ -2471,15 +2499,37 @@ def _parse_wood_check_settings(raw):
             "joint_interaction",
             "floor_multipliers",
             "deflection_method",
+            "deflection_span_groups",
+            "deflection_cantilever_reference",
+            "deflection_min_cantilever_mm",
             "attachment_checks",
         ],
         "project.design_checks.wood",
     )
     deflection_method = _optional_string(
-        raw, "deflection_method", "project.design_checks.wood", default=DEFLECTION_METHOD_SPAN
+        raw, "deflection_method", "project.design_checks.wood", default=DEFLECTION_METHOD_ELEMENT
     )
     if deflection_method not in ALLOWED_DEFLECTION_METHODS:
         raise ProjectSchemaError("project.design_checks.wood.deflection_method is not supported: " + deflection_method)
+    cantilever_reference = _optional_string(
+        raw, "deflection_cantilever_reference", "project.design_checks.wood", default=CANTILEVER_FROM_SUPPORT
+    )
+    if cantilever_reference not in ALLOWED_CANTILEVER_REFERENCES:
+        raise ProjectSchemaError(
+            "project.design_checks.wood.deflection_cantilever_reference is not supported: " + cantilever_reference
+        )
+    min_cantilever = _optional_number(raw, "deflection_min_cantilever_mm", "project.design_checks.wood", default=0.0)
+    if min_cantilever < 0.0:
+        raise ProjectSchemaError("project.design_checks.wood.deflection_min_cantilever_mm must not be negative")
+    groups_raw = raw.get("deflection_span_groups", [])
+    _require_type(groups_raw, list, "project.design_checks.wood.deflection_span_groups")
+    span_groups = []
+    for idx, group in enumerate(groups_raw):
+        group_path = "project.design_checks.wood.deflection_span_groups[" + str(idx) + "]"
+        names = _parse_string_list(group, group_path)
+        if len(names) < 2:
+            raise ProjectSchemaError(group_path + " needs two or more member classes")
+        span_groups.append(tuple(names))
     allowable = _parse_wood_allowable_stresses(raw.get("allowable_stresses", {}))
     joint_types = _parse_wood_joint_types(raw.get("joint_types", []))
     joint_interaction = _optional_string(
@@ -2505,6 +2555,9 @@ def _parse_wood_check_settings(raw):
         joint_interaction=joint_interaction,
         floor_multipliers=_parse_wood_floor_multipliers(raw.get("floor_multipliers", [])),
         deflection_method=deflection_method,
+        deflection_span_groups=tuple(span_groups),
+        deflection_cantilever_reference=cantilever_reference,
+        deflection_min_cantilever_mm=min_cantilever,
         attachment_checks=_parse_attachment_checks(raw.get("attachment_checks", [])),
     )
 
@@ -2615,7 +2668,7 @@ _WOOD_CONDITION_POSITIVE_KEYS = (
     "lateral_buckling_coefficient",
     "deflection_amplification_long_term",
 )
-_WOOD_CONDITION_OTHER_KEYS = ("biaxial_bending", "check_bearing", "bearing_material", "reduction_at")
+_WOOD_CONDITION_OTHER_KEYS = ("biaxial_bending", "check_bearing", "bearing_material", "reduction_at", "deflection_method")
 
 
 def _parse_wood_conditions(raw):
@@ -2645,6 +2698,10 @@ def _parse_wood_conditions(raw):
         if reduction_at not in ALLOWED_REDUCTION_LOCATIONS:
             raise ProjectSchemaError(item_path + ".reduction_at is not supported: " + reduction_at)
 
+        condition_method = _optional_string(item, "deflection_method", item_path, default="")
+        if condition_method and condition_method not in ALLOWED_DEFLECTION_METHODS:
+            raise ProjectSchemaError(item_path + ".deflection_method is not supported: " + condition_method)
+
         numbers = {}
         for key in _WOOD_CONDITION_PERCENT_KEYS:
             value = _optional_number(item, key, item_path, default=getattr(defaults, key))
@@ -2669,6 +2726,7 @@ def _parse_wood_conditions(raw):
             check_bearing=_optional_bool(item, "check_bearing", item_path, default=defaults.check_bearing),
             bearing_material=_optional_string(item, "bearing_material", item_path).strip(),
             reduction_at=reduction_at,
+            deflection_method=condition_method,
             explicit_keys=tuple(key for key in item if key not in ("kind", "member_class")),
             **numbers,
         ))

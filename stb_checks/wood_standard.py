@@ -484,6 +484,8 @@ def _deflection(e, props, condition, kind, duration, clc, forces, is_cantilever,
         return nothing
 
     if span is not None:
+        if not span.checked:
+            return nothing
         deflection = span.deflections[clc]
         length = span.limit_length
         is_cantilever = span.cantilever

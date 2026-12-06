@@ -76,6 +76,7 @@ class BeamSpanCheck:
     load_case: int
     deflection: float
     ratio: float
+    member_classes: Tuple[str, ...] = ()
 
     @property
     def limit_length(self):
@@ -255,16 +256,24 @@ def _load_case_durations(project, load_cases, warnings):
 def _standard_context(mdl, project, durations):
     settings = project.design_checks.wood
     spans = {}
-    if settings.deflection_method == DEFLECTION_METHOD_SPAN and durations:
+    by_span = [
+        c for c in project.member_classes
+        if not _attachment_reference(settings, c) and _deflection_method(settings, c) == DEFLECTION_METHOD_SPAN
+    ]
+    if by_span and durations:
         load_cases = list(durations)
         support_case = next(
             (lc for lc in load_cases if durations[lc] == wood_standard.LONG_TERM), load_cases[0]
         )
         spans = beam_spans.build_beam_spans(
             mdl,
-            [c for c in project.member_classes if not _attachment_reference(settings, c)],
+            by_span,
             list(mdl.lcs).index(support_case),
             inertia_factor=lambda c: 1.0 - _condition_for(settings, c).inertia_reduction_percent * 0.01,
+            groups=settings.deflection_span_groups,
+            cantilever_reference=settings.deflection_cantilever_reference,
+            min_cantilever=settings.deflection_min_cantilever_mm * 1.0e-3,
+            free_nodes=_free_end_nodes(mdl),
         )
     return _StandardContext(
         materials={m.name: m for m in settings.materials},
@@ -273,6 +282,12 @@ def _standard_context(mdl, project, durations):
         steel_strengths={m.name: m.f for m in project.design_checks.steel.materials},
         spans=spans,
     )
+
+
+def _deflection_method(settings, member_class):
+    """The member class's own deflection_method, else the one of design_checks.wood."""
+
+    return _condition_for(settings, member_class).deflection_method or settings.deflection_method
 
 
 def _beam_span_checks(context, settings, project, load_cases, load_case_indices):
@@ -285,7 +300,9 @@ def _beam_span_checks(context, settings, project, load_cases, load_case_indices)
         if id(span) in seen:
             continue
         seen.add(id(span))
-        condition = _condition_for(settings, classes[span.member_class])
+        if not span.checked:
+            continue
+        condition = _condition_for(settings, classes[span.member_classes[0]])
         best = None
         for lc in load_cases:
             duration = context.durations[lc]
@@ -298,6 +315,7 @@ def _beam_span_checks(context, settings, project, load_cases, load_case_indices)
             if ratio is not None and (best is None or ratio > best.ratio):
                 best = BeamSpanCheck(
                     member_class=span.member_class,
+                    member_classes=span.member_classes,
                     element_ids=span.element_ids,
                     node_ids=span.node_ids,
                     length=span.length,

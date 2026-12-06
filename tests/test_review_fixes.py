@@ -265,6 +265,63 @@ PLOD, 8, 0, 0.0, 0.0, -0.5, 0.0, 0.0, 0.0
 SPAN_CLASSES = [_class("posts", "column", [1, 2]), _class("G1", "beam", [11, 12, 13, 14, 15])]
 SPAN_CONDITION = {"kind": "beam", "deflection_ratio_long_term": 250.0}
 
+# A Gerber beam: G-A runs from the left post over the middle post and 1 m beyond
+# (nodes 2-3-4); G-B drops in from its tip to the right post (nodes 4-5), pinned.
+GERBER = """NODE, 1, 0.0, 0.0, 0.0
+NODE, 2, 0.0, 0.0, 3.0
+NODE, 3, 3.0, 0.0, 3.0
+NODE, 4, 4.0, 0.0, 3.0
+NODE, 5, 8.0, 0.0, 3.0
+NODE, 6, 3.0, 0.0, 0.0
+NODE, 7, 8.0, 0.0, 0.0
+ELEM, 1, 1, 2, 1, 0.0
+ELEM, 2, 6, 3, 1, 0.0
+ELEM, 3, 7, 5, 1, 0.0
+ELEM, 11, 2, 3, 2, 0.0
+ELEM, 12, 3, 4, 2, 0.0
+ELEM, 13, 4, 5, 2, 0.0
+CONS, 1, 1, 1, 1, 1, 1, 1
+CONS, 6, 1, 1, 1, 1, 1, 1
+CONS, 7, 1, 1, 1, 1, 1, 1
+CONS, 2, 0, 1, 0, 1, 0, 1
+ELOD, 11, 0, 1, 0.0, 0.0, -4.0, 0.0, 0.0, -4.0
+ELOD, 13, 0, 1, 0.0, 0.0, -2.0, 0.0, 0.0, -2.0
+"""
+GERBER_CLASSES = [_class("posts", "column", [1, 2, 3]), _class("G-A", "beam", [11, 12]), _class("G-B", "beam", [13])]
+
+
+class TestSpanGroups(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mdl = _solve(GERBER)
+
+    def _spans(self, **wood):
+        wood = dict({"conditions": [SPAN_CONDITION], "deflection_method": "span"}, **wood)
+        return build_wood_check_summary(self.mdl, _project(GERBER_CLASSES, wood)).beam_spans
+
+    def test_without_a_group_the_tip_is_a_cantilever(self):
+        spans = self._spans()
+        tip = next(s for s in spans if s.cantilever)
+        self.assertEqual(tip.element_ids, (12,))
+        self.assertAlmostEqual(tip.limit_length, 2.0)
+        drop_in = next(s for s in spans if s.element_ids == (13,))
+        self.assertAlmostEqual(drop_in.length, 4.0)
+
+    def test_grouped_classes_are_one_span_between_the_posts(self):
+        spans = self._spans(deflection_span_groups=[["G-A", "G-B"]])
+        self.assertFalse(any(s.cantilever for s in spans))
+        main = next(s for s in spans if 13 in s.element_ids)
+        self.assertEqual(main.element_ids, (12, 13))                 # post to post, the splice inside
+        self.assertEqual((main.node_ids[0], main.node_ids[-1]), (3, 5))
+        self.assertAlmostEqual(main.length, 5.0)
+        self.assertEqual(main.member_class, "G-A + G-B")
+        self.assertEqual(main.member_classes, ("G-A", "G-B"))
+
+    def test_group_needs_two_classes(self):
+        with self.assertRaises(ProjectSchemaError):
+            _project(GERBER_CLASSES, {"deflection_span_groups": [["G-A"]]})
+
 
 class TestBeamSpanDeflection(unittest.TestCase):
 
@@ -274,6 +331,7 @@ class TestBeamSpanDeflection(unittest.TestCase):
 
     def _summary(self, **wood):
         conditions = wood.pop("conditions", [SPAN_CONDITION])
+        wood.setdefault("deflection_method", "span")
         return build_wood_check_summary(self.mdl, _project(SPAN_CLASSES, dict({"conditions": conditions}, **wood)))
 
     def test_chain_is_split_at_the_supports(self):
@@ -327,12 +385,62 @@ class TestBeamSpanDeflection(unittest.TestCase):
         self.assertAlmostEqual(long_term.deflection_span, 1.0)      # the element's own length
 
     def test_book_lists_the_spans_and_states_the_rule(self):
-        project = _project(SPAN_CLASSES, {"conditions": [SPAN_CONDITION]})
+        project = _project(SPAN_CLASSES, {"conditions": [SPAN_CONDITION], "deflection_method": "span"})
         doc = build_document(build_context(self.mdl, project, program_version="9.9"))
         titles = [b.text for b in doc.blocks if isinstance(b, Heading)]
         self.assertIn("7.12 梁のたわみの検定（支点間のスパン）", titles)
         texts = " ".join(b.text for b in doc.blocks if isinstance(b, Text))
         self.assertIn("スパン L は跳ね出し長さの 2 倍", texts)
+        index = next(i for i, b in enumerate(doc.blocks) if isinstance(b, Heading) and b.text.startswith("7.12"))
+        table = next(b for b in doc.blocks[index:] if isinstance(b, Table))
+        cells = [str(getattr(c, "text", c)) for row in table.rows for c in row]
+        self.assertIn("跳ね出し", cells)                              # the overhang governs this class
+        self.assertIn("N6\n(4.000, 0.000, 3.000)", cells)          # support and tip, with their coordinates
+        self.assertIn("N8\n(5.000, 0.000, 3.000)", cells)
+
+    def test_element_method_is_the_default(self):
+        project = _project(SPAN_CLASSES, {"conditions": [SPAN_CONDITION]})
+        self.assertEqual(project.design_checks.wood.deflection_method, "element")
+        self.assertNotIn("deflection_method", project.to_dict()["design_checks"]["wood"])
+        summary = build_wood_check_summary(self.mdl, project)
+        self.assertEqual(summary.beam_spans, ())
+        doc = build_document(build_context(self.mdl, project, program_version="9.9"))
+        self.assertFalse(any(isinstance(b, Heading) and b.text.startswith("7.12") for b in doc.blocks))
+
+    def test_method_can_be_chosen_per_member_class(self):
+        summary = self._summary(
+            deflection_method="element",
+            conditions=[SPAN_CONDITION, {"member_class": "G1", "deflection_method": "span"}],
+        )
+        self.assertEqual(len(summary.beam_spans), 2)
+        other = self._summary(conditions=[SPAN_CONDITION, {"member_class": "G1", "deflection_method": "element"}])
+        self.assertEqual(other.beam_spans, ())
+
+    def test_short_cantilever_can_be_left_unchecked(self):
+        summary = self._summary(deflection_min_cantilever_mm=1500.0)
+        self.assertEqual([s.cantilever for s in summary.beam_spans], [False])
+        tip = _check_of(summary, 15).standard.results[0]
+        self.assertIsNone(tip.deflection)
+        kept = self._summary(deflection_min_cantilever_mm=1000.0)
+        self.assertEqual(len(kept.beam_spans), 2)                    # exactly the minimum is still checked
+
+    def test_cantilever_from_the_tangent_leaves_out_the_support_rotation(self):
+        from_support = next(s for s in self._summary().beam_spans if s.cantilever)
+        from_tangent = next(
+            s for s in self._summary(deflection_cantilever_reference="tangent").beam_spans if s.cantilever
+        )
+        node = {n.id: n for n in self.mdl.nds}
+        dz = float(node[8].disps[2, 0]) - float(node[6].disps[2, 0])
+        theta_y = float(node[6].disps[4, 0])                         # rotation about Y at the support
+        self.assertAlmostEqual(from_support.deflection, abs(dz), delta=1.0e-7)
+        # From the tangent: the overhang's own bending under its 0.5 kN tip load, P L^3 / 3EI.
+        inertia = 0.12 * 0.24 ** 3 / 12.0
+        own = 500.0 * 1.0 ** 3 / (3.0 * 12000.0e6 * inertia)
+        self.assertAlmostEqual(from_tangent.deflection, own, delta=own * 0.001)
+        # The nodes agree: tip minus support minus the support's rotation, less the shear deformation.
+        shear = 500.0 * 1.0 / (800.0e6 * 0.12 * 0.24 / 1.2)
+        self.assertAlmostEqual(abs(dz + theta_y * 1.0) - shear, own, delta=own * 0.02)
+        self.assertNotAlmostEqual(from_tangent.deflection, from_support.deflection, delta=own * 0.1)
 
 
 # --- 4. steel tubes -----------------------------------------------------------
@@ -510,7 +618,9 @@ class TestReportInputs(unittest.TestCase):
             STEEL_CLASSES,
             {"conditions": [{"kind": "column", "bearing_material": "Soft"},
                             {"member_class": "steel-*", "buckling_factor_y": 2.0, "reduction_at": "ends"}],
-             "materials": [MATERIAL, SOFT], "deflection_method": "element",
+             "materials": [MATERIAL, SOFT], "deflection_method": "span",
+             "deflection_span_groups": [["steel-N1", "steel-W1"]], "deflection_cantilever_reference": "tangent",
+             "deflection_min_cantilever_mm": 500.0,
              "attachment_checks": [{"member_class": "steel-W1", "reference": "A"}]},
             design_checks={"steel": {"materials": [{"name": "STK400", "f": 235.0}]},
                            "story_drift": {"limit": 200, "exclude_member_classes": ["steel-*"], "min_height_m": 1.0}},

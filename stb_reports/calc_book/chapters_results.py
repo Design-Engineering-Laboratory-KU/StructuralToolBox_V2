@@ -220,20 +220,41 @@ def _unchecked_section(wood):
     ]
 
 
-DEFLECTION_METHOD_TEXT = (
-    "同じ部材分類で、同じ断面が一直線につながる要素を 1 本の梁とみなす。"
-    "支点は、長期の荷重ケースで梁が上向きの力を受ける節点（柱・壁・受ける側の梁）とする。"
-    "たわみ δ は、両側の支点の変位を結ぶ直線から測った値とし、節点間は要素の曲げによるたわみを加える。"
-    "跳ね出しは先端と支点の変位の差とし、スパン L は跳ね出し長さの 2 倍とする。"
-    "判定は 長期のたわみ × 変形増大係数 ≦ L/n（7.1.1 の表の値）による。"
-)
+def _deflection_method_text(settings):
+    text = (
+        "同じ部材分類で、同じ断面が一直線につながる要素を 1 本の梁とみなす。"
+        "支点は、長期の荷重ケースで梁が上向きの力を受ける節点（柱・壁・受ける側の梁）とする。"
+        "梁の端は、ほかの部材か支点に取り付き、下向きに押されていなければ支点とする。"
+        "たわみ δ は、両側の支点の変位を結ぶ直線から測った値とし、節点間は要素の曲げによるたわみを加える。"
+    )
+    if settings.deflection_cantilever_reference == "tangent":
+        text += ("跳ね出しは、支点での接線から測った先端のたわみ（跳ね出し自身の曲げによるたわみ）とする。"
+                 "内側のスパンのたわみ角による剛体の動きは含めない。")
+    else:
+        text += "跳ね出しは先端と支点の変位の差とする。"
+    text += "跳ね出しのスパン L は跳ね出し長さの 2 倍とする。"
+    if settings.deflection_min_cantilever_mm:
+        text += "長さが {0} mm に満たない跳ね出しは対象から外す。".format(fmt(settings.deflection_min_cantilever_mm, 0))
+    if settings.deflection_span_groups:
+        text += "次の部材分類は、まとめて 1 本の梁とみなす（継ぎ目はスパンの途中の点）：" + "、".join(
+            "［" + "・".join(group) + "］" for group in settings.deflection_span_groups
+        ) + "。"
+    return text + "判定は 長期のたわみ × 変形増大係数 ≦ L/n（7.1.1 の表の値）による。"
+
+
+def _span_end_nodes(ctx, span):
+    """The two end nodes of a span (for a cantilever: the support and the tip, in chain order)."""
+
+    by_id = {}
+    for element_id in (span.element_ids[0], span.element_ids[-1]):
+        e = ctx.mdl.FindElemFromEid(element_id)
+        by_id[int(e.n0.id)] = e.n0
+        by_id[int(e.n1.id)] = e.n1
+    return by_id[span.node_ids[0]], by_id[span.node_ids[-1]]
 
 
 def _span_location(ctx, span):
-    first = ctx.mdl.FindElemFromEid(span.element_ids[0])
-    last = ctx.mdl.FindElemFromEid(span.element_ids[-1])
-    nodes = [n for e in (first, last) for n in (e.n0, e.n1) if int(n.id) in (span.node_ids[0], span.node_ids[-1])]
-    a, b = nodes[0], nodes[-1]
+    a, b = _span_end_nodes(ctx, span)
     naming = ctx.naming
     if abs(a.y - b.y) < 1.0e-3:
         low, high = sorted((a.x, b.x))
@@ -244,8 +265,35 @@ def _span_location(ctx, span):
     return "N{0}〜N{1}".format(span.node_ids[0], span.node_ids[-1])
 
 
+def _node_text(node):
+    return "N{0}\n({1}, {2}, {3})".format(node.id, fmt(node.x, 3), fmt(node.y, 3), fmt(node.z, 3))
+
+
+SPAN_COLUMNS = (
+    Column("部材分類", 1.4), Column("断面", 1.2), Column("位置", 1.4), Column("種類", 0.6),
+    Column("端の節点\n(x, y, z) m", 1.5), Column("端の節点\n(x, y, z) m", 1.5), Column("L\n(mm)", 0.6),
+    Column("要素", 0.9), Column("荷重ケース", 0.9), Column("δ\n(mm)", 0.6), Column("変形増大\n係数", 0.6),
+    Column("検定比", 0.6), Column("判定", 0.4),
+)
+
+
+def _span_row(ctx, span, settings, classes):
+    e = ctx.mdl.FindElemFromEid(span.element_ids[0])
+    a, b = _span_end_nodes(ctx, span)
+    condition = wood_checks._condition_for(settings, classes[span.member_classes[0]])
+    factor = condition.deflection_amplification_long_term if span.duration == ws.LONG_TERM else 1.0
+    ids = span.element_ids
+    return (
+        span.member_class, e.sec.name, _span_location(ctx, span), "跳ね出し" if span.cantilever else "スパン",
+        _node_text(a), _node_text(b), fmt(span.limit_length * 1000.0, 0),
+        str(ids[0]) if len(ids) == 1 else "{0}〜{1}\n（{2} 要素）".format(ids[0], ids[-1], len(ids)),
+        ctx.lc_label(span.load_case), fmt(span.deflection * 1000.0, 2), fmt(factor, 1),
+        fmt(span.ratio, 3) + ("*" if span.ratio > 1.0 else ""), "OK" if span.ratio <= 1.0 else "NG",
+    )
+
+
 def _beam_span_section(ctx):
-    """The governing span of each member class; every element's card carries its own span."""
+    """The governing span of each member class and every span over the limit."""
 
     spans = ctx.wood.beam_spans
     if not spans:
@@ -255,32 +303,28 @@ def _beam_span_section(ctx):
     worst = {}
     for span in spans:                      # sorted by ratio, largest first
         worst.setdefault(span.member_class, span)
-    rows = []
-    for name, span in worst.items():
-        e = ctx.mdl.FindElemFromEid(span.element_ids[0])
-        condition = wood_checks._condition_for(settings, classes[name])
-        factor = condition.deflection_amplification_long_term if span.duration == ws.LONG_TERM else 1.0
-        rows.append((
-            name, e.sec.name, _span_location(ctx, span), "跳ね出し" if span.cantilever else "スパン",
-            fmt(span.limit_length * 1000.0, 0), str(len(span.element_ids)), ctx.lc_label(span.load_case),
-            fmt(span.deflection * 1000.0, 2), fmt(factor, 1),
-            fmt(span.ratio, 3) + ("*" if span.ratio > 1.0 else ""), "OK" if span.ratio <= 1.0 else "NG",
-        ))
-    return [
+    note = "跳ね出しの L は跳ね出し長さの 2 倍。跳ね出しの端の節点は、支点と先端。δ は変形増大係数を乗じる前の値。"
+    blocks = [
         Heading(2, "7.12 梁のたわみの検定（支点間のスパン）"),
-        Text(DEFLECTION_METHOD_TEXT, size=7.5),
+        Text(_deflection_method_text(settings), size=7.5),
         Table(
-            columns=(
-                Column("部材分類", 1.5), Column("断面", 1.3), Column("位置", 1.6), Column("種類", 0.7), Column("L\n(mm)", 0.7),
-                Column("要素数", 0.5), Column("荷重ケース", 1.0), Column("δ\n(mm)", 0.7), Column("変形増大\n係数", 0.6),
-                Column("検定比", 0.7), Column("判定", 0.5),
-            ),
-            rows=tuple(rows),
+            columns=SPAN_COLUMNS,
+            rows=tuple(_span_row(ctx, span, settings, classes) for span in worst.values()),
             title="部材分類ごとの最大（スパン {0} か所のうち）".format(len(spans)),
-            note="跳ね出しの L は跳ね出し長さの 2 倍。δ は変形増大係数を乗じる前の値。",
-            font_size=6.3,
+            note=note,
+            font_size=6.0,
         ),
     ]
+    over = [span for span in spans if span.ratio > 1.0]
+    if over:
+        blocks.append(Table(
+            columns=SPAN_COLUMNS,
+            rows=tuple(_span_row(ctx, span, settings, classes) for span in over),
+            title="検定比が 1.0 を超えるスパン（{0} か所）".format(len(over)),
+            note=note,
+            font_size=6.0,
+        ))
+    return blocks
 
 
 def _attachment_section(ctx):
@@ -410,7 +454,7 @@ def _check_policy(ctx):
             title="7.1.1 部材の計算条件",
             note="部材分類の条件は、種別（はり・柱・筋かい）の条件に、指定した項目だけを上書きした値。"
                  "たわみは 長期のたわみ × 変形増大係数 ≦ L/n で判定する。"
-                 + ("L は支点間のスパン（7.12）。" if settings.deflection_method == "span" else "L は要素の長さ。"),
+                 + ("L は支点間のスパン（7.12）。" if ctx.wood.beam_spans else "L は要素（節点間）の長さ。"),
             font_size=6.5,
         ))
     blocks.append(Heading(2, "7.2 検定用荷重ケース"))
