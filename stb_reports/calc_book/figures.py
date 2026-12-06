@@ -145,6 +145,121 @@ def _draw_supports(c, view, t):
         c.drawPath(path, stroke=1, fill=0)
 
 
+@dataclass(frozen=True)
+class Hinge:
+    """A member end released by EJNT, as drawn on a plan or an elevation."""
+
+    element: object
+    at_start: bool      # at n0, else at n1
+    spring: float       # N m/rad
+    pinned: bool        # False: a semi-rigid end (a spring above the pin threshold)
+    inline: bool        # another member carries on in the same line beyond this end
+
+
+HINGE_OFFSET = 4.5      # points from the node towards the member
+HINGE_RADIUS = 1.7
+COLLINEAR_COSINE = 0.99985      # 1 degree
+
+
+def _unit(e, from_start):
+    a, b = (e.n0, e.n1) if from_start else (e.n1, e.n0)
+    d = (b.x - a.x, b.y - a.y, b.z - a.z)
+    length = _dot(d, d) ** 0.5
+    return tuple(v / length for v in d) if length > 0.0 else None
+
+
+def member_hinges(ctx, view) -> List[Hinge]:
+    """The released ends of the view's members, following report.figures.hinges.
+
+    A plan shows the release of the bending that carries vertical load (about
+    the member's horizontal axis); an elevation shows the release of the
+    rotation in the plane of the frame.
+    """
+
+    settings = ctx.project.report.figures
+    if settings.hinges == "none":
+        return []
+    limit = settings.hinge_spring_max * 1.0e3
+    normal = view.axes.normal
+    plan = abs(normal[2]) > 0.5
+    at_node = {}
+    for e in ctx.real_members():
+        at_node.setdefault(id(e.n0), []).append((e, True))
+        at_node.setdefault(id(e.n1), []).append((e, False))
+    out = []
+    for e in view.members:
+        joint = getattr(e, "jnt", None)
+        if joint is None:
+            continue
+        y_along_normal = abs(_dot(e.pln.vy.v, normal)) >= abs(_dot(e.pln.vz.v, normal))
+        about_y = y_along_normal != plan
+        for at_start, spring in (
+            (True, joint.ryi if about_y else joint.rzi),
+            (False, joint.ryj if about_y else joint.rzj),
+        ):
+            if spring is None:                   # rigid
+                continue
+            node = e.n0 if at_start else e.n1
+            away = _unit(e, at_start)
+            inline = away is not None and any(
+                other is not e and (_unit(other, start) is not None)
+                and _dot(_unit(other, start), away) <= -COLLINEAR_COSINE
+                for other, start in at_node.get(id(node), ())
+            )
+            if inline or settings.hinges == "all":
+                out.append(Hinge(e, at_start, float(spring), spring <= limit, inline))
+    return out
+
+
+def _hinge_mark(c, x, y, pinned):
+    c.setStrokeColor(COLOR_MEMBER)
+    c.setLineWidth(0.5)
+    c.setFillColor(colors.white)
+    c.circle(x, y, HINGE_RADIUS, stroke=1, fill=1)
+    if not pinned:
+        c.setFillColor(COLOR_MEMBER)
+        c.circle(x, y, 0.5, stroke=0, fill=1)
+    c.setFillColor(COLOR_MEMBER)
+
+
+def _draw_hinges(c, view, t, hinges):
+    for hinge in hinges:
+        x0, y0, x1, y1 = _member_endpoints(view, t, hinge.element)
+        if not hinge.at_start:
+            x0, y0, x1, y1 = x1, y1, x0, y0
+        length = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
+        if length < 2.0 * HINGE_RADIUS:           # seen end on
+            continue
+        offset = min(HINGE_OFFSET, 0.35 * length)
+        _hinge_mark(c, x0 + (x1 - x0) * offset / length, y0 + (y1 - y0) * offset / length, hinge.pinned)
+
+
+def _draw_legend(c, view, hinges, mode, height):
+    """Symbols used in the figure, above its top edge."""
+
+    x, y = MARGIN_LEFT, height - 8.0
+    c.setFont(FONT, 5.0)
+
+    def text(value):
+        nonlocal x
+        c.setFillColor(COLOR_MEMBER)
+        c.drawString(x, y - 1.8, value)
+        x += c.stringWidth(value, FONT, 5.0) + 8.0
+
+    if any(h.pinned for h in hinges):
+        _hinge_mark(c, x + HINGE_RADIUS, y, True)
+        x += 2.0 * HINGE_RADIUS + 2.0
+        text("：ヒンジ（部材の端のピン）")
+    if any(not h.pinned for h in hinges):
+        _hinge_mark(c, x + HINGE_RADIUS, y, False)
+        x += 2.0 * HINGE_RADIUS + 2.0
+        text("：半剛の端（回転ばね）")
+    if any(n.cons is not None for n in view.nodes):
+        text("△：支点")
+    if mode == "inline":
+        text("梁・小梁が柱・受け梁に取り付く端のピンは図示しない")
+
+
 def _member_text(c, view, t, e, text, color=COLOR_MEMBER, size=LABEL_SIZE, offset=2.0, fraction=0.5):
     x0, y0, x1, y1 = _member_endpoints(view, t, e)
     x = x0 + (x1 - x0) * fraction
@@ -251,12 +366,17 @@ def _stress_painter(view, clc):
     return paint
 
 
-def _model_painter(view, label: Optional[Callable] = None):
+def _model_painter(view, label: Optional[Callable] = None, hinges=None, hinge_mode=""):
+    """hinges: the released ends to mark (with a legend); None leaves both out."""
+
     def paint(c, width, height):
         t = _Transform(view, width, height)
         _draw_base(c, view, t, width, height)
         _draw_members(c, view, t)
         _draw_supports(c, view, t)
+        if hinges is not None:
+            _draw_hinges(c, view, t, hinges)
+            _draw_legend(c, view, hinges, hinge_mode, height)
         if label is not None:
             for e in view.members:
                 text = label(e)
@@ -457,19 +577,23 @@ def _section_label(ctx, view):
     return lambda e: e.sec.name if id(e) in chosen else ""
 
 
+def _outline_figure(ctx, view):
+    """A plan or elevation of §1: section names, supports and member end pins."""
+
+    mode = ctx.project.report.figures.hinges
+    painter = _model_painter(view, _section_label(ctx, view), member_hinges(ctx, view), mode)
+    return Figure(FIGURE_HEIGHT, painter, title=view.title)
+
+
 def plan_chapter(ctx):
     blocks = [Heading(2, "1.2 略伏図"), Heading(3, "1.2.1 略伏図")]
-    blocks.extend(
-        Figure(FIGURE_HEIGHT, _model_painter(v, _section_label(ctx, v)), title=v.title) for v in plan_views(ctx)
-    )
+    blocks.extend(_outline_figure(ctx, v) for v in plan_views(ctx))
     return blocks
 
 
 def elevation_chapter(ctx):
     blocks = [Heading(2, "1.3 略軸組図"), Heading(3, "1.3.1 略軸組図")]
-    blocks.extend(
-        Figure(FIGURE_HEIGHT, _model_painter(v, _section_label(ctx, v)), title=v.title) for v in elevation_views(ctx)
-    )
+    blocks.extend(_outline_figure(ctx, v) for v in elevation_views(ctx))
     return blocks
 
 

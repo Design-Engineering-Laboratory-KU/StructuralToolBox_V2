@@ -79,6 +79,11 @@ REDUCTION_AT_ENDS = "ends"
 ALLOWED_REDUCTION_LOCATIONS = (REDUCTION_AT_ALL, REDUCTION_AT_ENDS)
 FIGURE_LABELS_REPRESENTATIVE = "representative"
 ALLOWED_FIGURE_LABELS = (FIGURE_LABELS_REPRESENTATIVE, "all", "none")
+# Member end pins (EJNT) drawn on the plans and elevations of §1: only those
+# inside a straight run of members (splices, Gerber hinges), every one, or none.
+FIGURE_HINGES_INLINE = "inline"
+ALLOWED_FIGURE_HINGES = (FIGURE_HINGES_INLINE, "all", "none")
+DEFAULT_HINGE_SPRING_MAX = 1.0e-3   # kNm/rad; an end spring up to this is drawn as a pin
 
 ROUGHNESS_ZB = {"I": 5.0, "II": 5.0, "III": 5.0, "IV": 10.0}
 ROUGHNESS_ZG = {"I": 250.0, "II": 350.0, "III": 450.0, "IV": 550.0}
@@ -536,6 +541,8 @@ class ReportFigureSettings:
     labels: str = FIGURE_LABELS_REPRESENTATIVE
     # Frame lines to draw as elevations (grid names); empty draws every frame.
     elevation_frames: Tuple[str, ...] = ()
+    hinges: str = FIGURE_HINGES_INLINE
+    hinge_spring_max: float = DEFAULT_HINGE_SPRING_MAX
 
     @property
     def is_default(self) -> bool:
@@ -1330,6 +1337,8 @@ def _report_extras_to_dict(report: ReportSettings):
         out["figures"] = {
             "labels": report.figures.labels,
             "elevation_frames": list(report.figures.elevation_frames),
+            "hinges": report.figures.hinges,
+            "hinge_spring_max": report.figures.hinge_spring_max,
         }
     return out
 
@@ -1703,11 +1712,19 @@ def _parse_chapter_notes(raw):
 def _parse_report_figures(raw):
     path = "project.report.figures"
     _require_type(raw, dict, path)
-    _reject_unknown(raw, ["labels", "elevation_frames"], path)
+    _reject_unknown(raw, ["labels", "elevation_frames", "hinges", "hinge_spring_max"], path)
     labels = _optional_string(raw, "labels", path, default=FIGURE_LABELS_REPRESENTATIVE)
     if labels not in ALLOWED_FIGURE_LABELS:
         raise ProjectSchemaError(path + ".labels is not supported: " + labels)
+    hinges = _optional_string(raw, "hinges", path, default=FIGURE_HINGES_INLINE)
+    if hinges not in ALLOWED_FIGURE_HINGES:
+        raise ProjectSchemaError(path + ".hinges is not supported: " + hinges)
+    spring_max = _optional_number(raw, "hinge_spring_max", path, default=DEFAULT_HINGE_SPRING_MAX)
+    if spring_max < 0.0:
+        raise ProjectSchemaError(path + ".hinge_spring_max must not be negative")
     return ReportFigureSettings(
+        hinges=hinges,
+        hinge_spring_max=spring_max,
         labels=labels,
         elevation_frames=_parse_string_list(raw.get("elevation_frames", []), path + ".elevation_frames"),
     )

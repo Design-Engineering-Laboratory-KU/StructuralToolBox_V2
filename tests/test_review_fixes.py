@@ -1,3 +1,4 @@
+import io
 """Fixes asked for in the calculation-book review of 2026-12-06.
 
 Every model here is a small synthetic one.
@@ -791,6 +792,17 @@ class TestEchoComments(unittest.TestCase):
 
 # --- 13. figures -----------------------------------------------------------------
 
+# A beam on three posts with a splice 1 m past the middle post (node 4).
+HINGED = SPAN_BEAM.split("PLOD")[0].replace("CONS, 2, 0, 1, 0, 1, 0, 1\n", "") + """NODE, 9, 1.0, 0.0, 0.0
+ELEM, 3, 9, 3, 1, 0.0
+CONS, 9, 1, 1, 1, 1, 1, 1
+EJNT, 11, 0.0, , 5.0,
+EJNT, 13, 0.0, , ,
+PLOD, 5, 0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0
+"""
+HINGED_CLASSES = [_class("posts", "column", [1, 2, 3]), _class("G1", "beam", [11, 12, 13, 14, 15])]
+
+
 class TestFigures(unittest.TestCase):
 
     def test_one_label_per_straight_run(self):
@@ -815,6 +827,46 @@ class TestFigures(unittest.TestCase):
         chosen = _project(FRAME_CLASSES, {"load_cases": [0, 1]}, stories=FRAME_STORIES,
                           report={"figures": {"elevation_frames": [names[0]]}})
         self.assertEqual(len(elevation_views(build_context(mdl, chosen, program_version="9.9"))), 1)
+
+    def test_hinges_inside_a_run_are_marked(self):
+        from stb_reports.calc_book.figures import elevation_views, member_hinges, plan_chapter, plan_views
+
+        mdl = _solve(HINGED)
+
+        def hinges(view_of, **figures):
+            project = _project(HINGED_CLASSES, report={"figures": figures})
+            ctx = build_context(mdl, project, program_version="9.9")
+            view = next(v for v in view_of(ctx) if any(e.id == 13 for e in v.members))
+            return ctx, sorted((h.element.id, h.at_start, h.pinned) for h in member_hinges(ctx, view))
+
+        # 13 starts with a pin at the splice (12 runs on). 11 starts with a pin on the end post
+        # (nothing runs on) and ends in a 5 kNm/rad spring where 12 runs on: semi-rigid.
+        ctx, inline = hinges(plan_views)
+        self.assertEqual(inline, [(11, False, False), (13, True, True)])
+        self.assertEqual(hinges(plan_views, hinges="all")[1], [(11, False, False), (11, True, True), (13, True, True)])
+        self.assertEqual(hinges(plan_views, hinges="none")[1], [])
+        self.assertEqual(hinges(plan_views, hinge_spring_max=10.0)[1], [(11, False, True), (13, True, True)])
+        self.assertEqual(hinges(elevation_views)[1], inline)     # the same release, seen in the frame
+        with self.assertRaises(ProjectSchemaError):
+            _project(HINGED_CLASSES, report={"figures": {"hinges": "some"}})
+
+        from reportlab.pdfgen.canvas import Canvas
+        from stb_reports.calc_book.render_pdf import register_fonts
+
+        register_fonts()
+
+        class Recorder(Canvas):
+            circles = 0
+
+            def circle(self, *args, **kwargs):
+                Recorder.circles += 1
+                return Canvas.circle(self, *args, **kwargs)
+
+        for figure in plan_chapter(ctx):
+            if hasattr(figure, "draw"):
+                figure.draw(Recorder(io.BytesIO()), 480.0, 330.0)
+        # Two marks on the beam's plan (the semi-rigid one has a dot inside) and two in the legend.
+        self.assertEqual(Recorder.circles, 6)
 
 
 # --- 15. design period -------------------------------------------------------------
