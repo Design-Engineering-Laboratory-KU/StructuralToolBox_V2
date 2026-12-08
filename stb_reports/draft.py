@@ -26,6 +26,11 @@ class ReportDraft:
     warnings: Tuple[str, ...]
 
 
+# Fonts of the HTML reports: MS Mincho for the body, MS Gothic for headings and table headers.
+REPORT_BODY_FONTS = "'MS Mincho','ＭＳ 明朝','Yu Mincho','Hiragino Mincho ProN','Noto Serif JP',serif"
+REPORT_HEADING_FONTS = "'MS Gothic','ＭＳ ゴシック','Yu Gothic','Hiragino Kaku Gothic ProN','Noto Sans JP',sans-serif"
+
+
 def build_confirmation_draft(
     mdl,
     project: ProjectDefinition,
@@ -575,7 +580,8 @@ def render_confirmation_draft_html(markdown_text, title="Structural Toolbox Repo
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         "<title>{0}</title>".format(html.escape(title)),
         "<style>",
-        "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-height:1.6;margin:2rem;color:#1f2937;}",
+        "body{font-family:" + REPORT_BODY_FONTS + ";line-height:1.6;margin:2rem;color:#1f2937;}",
+        "h1,h2,h3,h4,th{font-family:" + REPORT_HEADING_FONTS + ";}",
         "h1,h2,h3{line-height:1.25;color:#111827;} table{border-collapse:collapse;width:100%;margin:1rem 0;}",
         "th,td{border:1px solid #d1d5db;padding:0.35rem 0.5rem;vertical-align:top;} th{background:#f3f4f6;text-align:left;}",
         "code{background:#f3f4f6;padding:0.1rem 0.25rem;border-radius:0.2rem;} .note{color:#4b5563;}",

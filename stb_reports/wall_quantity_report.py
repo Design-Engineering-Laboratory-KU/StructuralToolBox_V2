@@ -494,7 +494,12 @@ def render_html(blocks, title) -> str:
             body.append('<figure>{0}<figcaption>{1}</figcaption></figure>'.format(blk[1], html.escape(blk[2])))
         elif kind == "break":
             body.append('<div class="page-break"></div>')
-    return _HTML_TEMPLATE.format(title=html.escape(title), body="\n".join(body))
+    from stb_reports.draft import REPORT_BODY_FONTS, REPORT_HEADING_FONTS
+
+    return _HTML_TEMPLATE.format(
+        title=html.escape(title), body="\n".join(body),
+        body_fonts=REPORT_BODY_FONTS, heading_fonts=REPORT_HEADING_FONTS,
+    )
 
 
 def _td(value):
@@ -522,7 +527,8 @@ _HTML_TEMPLATE = """<!doctype html>
 :root {{ --ink:#1f2328; --muted:#59636e; --line:#c9d1d9; --head:#f3f5f7; --ok:#1a7f37; --ng:#cf222e; }}
 * {{ box-sizing: border-box; }}
 body {{ margin: 0; background: #e9ecef; color: var(--ink);
-  font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", "Noto Sans JP", sans-serif; font-size: 10.5pt; line-height: 1.55; }}
+  font-family: {body_fonts}; font-size: 10.5pt; line-height: 1.55; }}
+h1, h2, h3, h4, th {{ font-family: {heading_fonts}; }}
 .sheet {{ background: #fff; max-width: 210mm; margin: 16px auto; padding: 16mm 14mm; box-shadow: 0 1px 4px rgba(0,0,0,.15); }}
 .toolbar {{ max-width: 210mm; margin: 16px auto 0; text-align: right; }}
 .toolbar button {{ font: inherit; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }}

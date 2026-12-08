@@ -7,6 +7,7 @@ ReportLab canvas (PDF calculation book).
 
 from dataclasses import dataclass
 import html
+import dataclasses
 from typing import List, Optional, Tuple
 
 WIDTH_PX = 680.0
@@ -17,12 +18,8 @@ COLOR_QUASI = "#8c959f"
 COLOR_OUTLINE = "#24292f"
 COLOR_GRID = "#afb8c1"
 COLOR_TEXT = "#24292f"
-JOINT_COLORS = {
-    "い": "#8c959f", "ろ": "#8c959f",
-    "は": "#1f6feb", "に": "#1f6feb", "ほ": "#1f6feb",
-    "へ": "#bf8700", "と": "#bf8700", "ち": "#d1242f", "り": "#d1242f", "ぬ": "#d1242f",
-    "要検討": "#d1242f",
-}
+BLACK = "#000000"
+WHITE = "#ffffff"
 
 
 # ---------------------------------------------------------------------------
@@ -240,7 +237,19 @@ def wall_plan_scene(project, summary, story) -> Optional[Scene]:
     return Scene(frame.width, frame.height + 20, "{0}階 耐力壁配置図".format(story), tuple(parts))
 
 
+def _black_and_white(item):
+    """The item drawn in black, with nothing filled in grey."""
+
+    if isinstance(item, (Line, Label)):
+        return dataclasses.replace(item, color=BLACK)
+    if isinstance(item, Polygon):
+        return dataclasses.replace(item, stroke=BLACK, fill=None)
+    return item
+
+
 def n_value_plan_scene(project, summary, story) -> Optional[Scene]:
+    """The joint of each column, in black and white (the joint is read from its mark, not a colour)."""
+
     if summary.n_values is None:
         return None
     bounds = _bounds(project, summary, story)
@@ -249,21 +258,21 @@ def n_value_plan_scene(project, summary, story) -> Optional[Scene]:
     frame = _Frame(bounds)
     parts = _base(project, summary, story, frame)
     parts.extend(_wall_lines(frame, [w for w in summary.walls if w.story == story], thin=True))
+    parts = [_black_and_white(item) for item in parts]
     for c in summary.n_values.columns:
         if c.story != story:
             continue
         px, py = frame.pt(c.x, c.y)
-        color = JOINT_COLORS.get(c.joint, COLOR_TEXT)
-        parts.append(Circle(px, py, 5, color, 1.5, fill=color if c.corner else "#ffffff"))
+        parts.append(Circle(px, py, 5, BLACK, 1.5, fill=BLACK if c.corner else WHITE))
         label = c.joint if c.joint == "要検討" else "({0})".format(c.joint)
-        parts.append(Label(px + 7, py - 6, label, 10, anchor="start", color=color, bold=True))
-        parts.append(Label(px + 7, py + 12, "N={0:.2f}".format(c.n), 8, anchor="start", color="#57606a"))
-    parts.extend(_legend(frame, [
-        (JOINT_COLORS["ろ"], (), "（い）（ろ）"),
-        (JOINT_COLORS["は"], (), "（は）〜（ほ）"),
-        (JOINT_COLORS["と"], (), "（へ）（と） 引き寄せ金物"),
-        (JOINT_COLORS["ち"], (), "（ち）以上"),
-    ], note="● 塗りつぶし = 出隅の柱"))
+        parts.append(Label(px + 7, py - 6, label, 10, anchor="start", color=BLACK, bold=True))
+        # N <= 0: no uplift, joint (い). The value is left out; "N=-1.60" reads as 1.6 at this size.
+        if c.n > 0.0:
+            parts.append(Label(px + 7, py + 12, "N={0:.2f}".format(c.n), 8, anchor="start", color=BLACK))
+    parts.extend(_black_and_white(item) for item in _legend(
+        frame, [],
+        note="○：柱　●：出隅の柱　（い）〜（ぬ）：接合部の仕様（表3-16）　N：N値（0 以下の柱は記入を省く）",
+    ))
     return Scene(frame.width, frame.height + 20, "{0}階 柱頭・柱脚の接合部".format(story), tuple(parts))
 
 

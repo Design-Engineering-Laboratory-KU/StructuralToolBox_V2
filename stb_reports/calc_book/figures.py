@@ -472,22 +472,58 @@ def _sloped_members(ctx, members):
     return tuple(out)
 
 
+def _roof_plane_members(ctx, members, sloped, off_level):
+    """The sloped beams and every other member between the nodes of their plane.
+
+    Purlins, trimmers and the headers of roof openings are horizontal but lie
+    at heights of their own, so no level plan shows them. off_level are the
+    horizontal members on no level; those reached from the roof plane through
+    one another (a header split at nodes that no rafter meets) are taken too.
+    """
+
+    naming = ctx.naming
+    chosen = {id(e): e for e in sloped}
+    nodes = {id(n) for n in _nodes_of(sloped)}
+    for e in members:
+        if naming.kind(e) != KIND_COLUMN and id(e.n0) in nodes and id(e.n1) in nodes:
+            chosen.setdefault(id(e), e)
+    pending = [e for e in off_level if id(e) not in chosen]
+    grown = True
+    while grown:
+        grown = False
+        for e in list(pending):
+            if id(e.n0) in nodes or id(e.n1) in nodes:
+                chosen[id(e)] = e
+                nodes.update((id(e.n0), id(e.n1)))
+                pending.remove(e)
+                grown = True
+    return tuple(e for e in members if id(e) in chosen)
+
+
 def plan_views(ctx) -> List[View]:
     naming = ctx.naming
     axes = ViewAxes(0, 1, (0.0, 0.0, 1.0), tuple(naming.x_grids), tuple(naming.y_grids))
     out = []
     members = ctx.real_members()
+    on_level = set()
     for z, name in naming.levels:
         level_members = tuple(
             e for e in members if naming.kind(e) == KIND_BEAM and _near(e.n0.z, z)
         )
+        on_level.update(id(e) for e in level_members)
         nodes = [n for e in members if naming.kind(e) == KIND_COLUMN for n in (e.n0, e.n1) if _near(n.z, z)]
         if level_members or nodes:
             unique = {id(n): n for n in list(_nodes_of(level_members)) + nodes}
             out.append(View(name + "層", axes, level_members, (), tuple(unique.values())))
+    off_level = [e for e in members if naming.kind(e) == KIND_BEAM and id(e) not in on_level]
     sloped = _sloped_members(ctx, members)
     if sloped:
-        out.append(View("勾配のある梁（屋根面）", axes, sloped, (), _nodes_of(sloped)))
+        roof = _roof_plane_members(ctx, members, sloped, off_level)
+        out.append(View("屋根面（勾配のある梁と、その面の材）", axes, roof, (), _nodes_of(roof)))
+        drawn = {id(e) for e in roof}
+        off_level = [e for e in off_level if id(e) not in drawn]
+    if off_level:                               # horizontal members that belong to no level and no roof plane
+        out.append(View("層の高さにない梁", axes, tuple(off_level), (), _nodes_of(off_level)))
     return out
 
 

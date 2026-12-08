@@ -224,7 +224,12 @@ class TestPdfOutput(unittest.TestCase):
                 data = fh.read()
         self.assertTrue(data.startswith(b"%PDF"))
         self.assertGreater(book.page_count, 10)
-        self.assertIn(b"BIZUDGothic", data)
+        from stb_reports.calc_book.render_pdf import FONT, FONT_BOLD, font_source
+
+        # MS Mincho for the body and MS Gothic for the headings where Windows has them.
+        for name, system_name in ((FONT, b"Mincho"), (FONT_BOLD, b"Gothic")):
+            bundled = "BIZUD" in os.path.basename(font_source(name)[0])
+            self.assertIn(b"BIZUDGothic" if bundled else system_name, data)
         self.assertNotIn(b"Helvetica", data)
         self.assertIn(b"/Outlines", data)
 

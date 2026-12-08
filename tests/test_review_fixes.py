@@ -803,6 +803,47 @@ PLOD, 5, 0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0
 HINGED_CLASSES = [_class("posts", "column", [1, 2, 3]), _class("G1", "beam", [11, 12, 13, 14, 15])]
 
 
+# A mono-pitch roof: two rafters (x = 0 and 2) rising from y = 0 to the eaves beyond the far wall at y = 5.
+ROOF = """NODE, 1, 0.0, 0.0, 0.0
+NODE, 2, 2.0, 0.0, 0.0
+NODE, 3, 0.0, 0.0, 3.0
+NODE, 4, 2.0, 0.0, 3.0
+NODE, 5, 0.0, 2.5, 3.5
+NODE, 6, 2.0, 2.5, 3.5
+NODE, 7, 0.0, 5.0, 4.0
+NODE, 8, 2.0, 5.0, 4.0
+NODE, 9, 1.0, 5.0, 4.0
+NODE, 10, 0.0, 2.5, 0.0
+NODE, 12, 2.0, 2.5, 0.0
+NODE, 13, 0.0, 2.5, 1.5
+NODE, 14, 2.0, 2.5, 1.5
+ELEM, 1, 1, 3, 1, 0.0
+ELEM, 2, 2, 4, 1, 0.0
+ELEM, 3, 10, 13, 1, 0.0
+ELEM, 4, 12, 14, 1, 0.0
+ELEM, 5, 13, 5, 1, 0.0
+ELEM, 6, 14, 6, 1, 0.0
+ELEM, 11, 3, 5, 2, 0.0
+ELEM, 12, 5, 7, 2, 0.0
+ELEM, 13, 4, 6, 2, 0.0
+ELEM, 14, 6, 8, 2, 0.0
+ELEM, 21, 5, 6, 2, 0.0
+ELEM, 22, 7, 9, 2, 0.0
+ELEM, 23, 9, 8, 2, 0.0
+ELEM, 31, 3, 4, 2, 0.0
+ELEM, 41, 13, 14, 2, 0.0
+CONS, 1, 1, 1, 1, 1, 1, 1
+CONS, 2, 1, 1, 1, 1, 1, 1
+CONS, 10, 1, 1, 1, 1, 1, 1
+CONS, 12, 1, 1, 1, 1, 1, 1
+PLOD, 9, 0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0
+"""
+ROOF_CLASSES = [
+    _class("posts", "column", [1, 2, 3, 4, 5, 6]),
+    _class("roof", "beam", [11, 12, 13, 14, 21, 22, 23, 31, 41]),
+]
+
+
 class TestFigures(unittest.TestCase):
 
     def test_one_label_per_straight_run(self):
@@ -827,6 +868,20 @@ class TestFigures(unittest.TestCase):
         chosen = _project(FRAME_CLASSES, {"load_cases": [0, 1]}, stories=FRAME_STORIES,
                           report={"figures": {"elevation_frames": [names[0]]}})
         self.assertEqual(len(elevation_views(build_context(mdl, chosen, program_version="9.9"))), 1)
+
+    def test_roof_plane_plan_shows_its_horizontal_members(self):
+        from stb_reports.calc_book.figures import plan_views
+
+        mdl = _solve(ROOF)
+        project = _project(ROOF_CLASSES, stories=[{"name": "1", "elevation": 0.0, "height": 3.0}])
+        views = {v.title: v for v in plan_views(build_context(mdl, project, program_version="9.9"))}
+        roof = next(v for title, v in views.items() if title.startswith("屋根面"))
+        # Rafters 11-14, the header between them at mid-slope (21), the trimmer at the eaves (22, 23:
+        # split at a node no rafter meets), and the level-3 beam that joins the rafter feet (31).
+        self.assertEqual(sorted(e.id for e in roof.members), [11, 12, 13, 14, 21, 22, 23, 31])
+        self.assertAlmostEqual(max(n.y for n in roof.nodes), 5.0)        # out to the eaves
+        # A horizontal member on no level and off the roof plane is still shown somewhere.
+        self.assertEqual([e.id for e in views["層の高さにない梁"].members], [41])
 
     def test_hinges_inside_a_run_are_marked(self):
         from stb_reports.calc_book.figures import elevation_views, member_hinges, plan_chapter, plan_views
@@ -1022,6 +1077,27 @@ class TestWallQuantityFixes(unittest.TestCase):
         html = _report(change).html
         self.assertIn("Σwi の根拠: 荷重表_重量集計.pdf", html)
         self.assertIn("見付面積の根拠: 立面図 A-301", html)
+
+    def test_joint_plan_is_black_and_white_without_negative_n(self):
+        from stb_reports.wall_quantity_figures import Circle, Label, Line, Polygon, n_value_plan_scene
+
+        report = _report()
+        columns = report.summary.n_values.columns
+        story = columns[0].story
+        here = [c for c in columns if c.story == story]
+        self.assertTrue(any(c.n <= 0.0 for c in here) and any(c.n > 0.0 for c in here))
+        scene = n_value_plan_scene(_wall_sample()[1], report.summary, story)
+        colors = set()
+        for item in scene.items:
+            if isinstance(item, (Line, Label)):
+                colors.add(item.color)
+            elif isinstance(item, (Polygon, Circle)):
+                colors.update(v for v in (item.stroke, item.fill) if v)
+        self.assertEqual(colors - {"#000000", "#ffffff"}, set())
+        texts = [item.text for item in scene.items if isinstance(item, Label)]
+        self.assertEqual(sum(1 for t in texts if t.startswith("N=")), sum(1 for c in here if c.n > 0.0))
+        self.assertFalse(any(t.startswith("N=-") or t == "N=0.00" for t in texts))
+        self.assertEqual(sum(1 for t in texts if t == "(い)"), sum(1 for c in here if c.joint == "い"))
 
     def test_analysis_uplift_governs_when_larger(self):
         base = _report().summary.n_values.columns

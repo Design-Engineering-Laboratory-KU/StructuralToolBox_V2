@@ -26,9 +26,21 @@ from stb_reports.calc_book.document import (
     Text,
 )
 
-FONT = "StbGothic"
-FONT_BOLD = "StbGothic-Bold"
+# FONT is the body (text, tables, figures): MS Mincho. FONT_BOLD is the headings,
+# table header rows and emphasised text: MS Gothic. Both are Windows system
+# fonts and are not shipped; without them the bundled BIZ UD Gothic is used.
+FONT = "StbBody"
+FONT_BOLD = "StbHeading"
 _FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts")
+_SYSTEM_FONT_DIRS = (
+    os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"),
+    os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts"),
+)
+# (file among the system fonts, face index in the collection, bundled fallback)
+_FONT_SOURCES = {
+    FONT: ("msmincho.ttc", 0, "BIZUDGothic-Regular.ttf"),
+    FONT_BOLD: ("msgothic.ttc", 0, "BIZUDGothic-Bold.ttf"),
+}
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
 MARGIN_LEFT = 42.0
@@ -53,11 +65,26 @@ _DEFAULT_HEADING_STYLE = (8.5, 5.0, 4.0)
 _widths = {}
 
 
+def font_source(name):
+    """(path, face index) of the file a report font is read from."""
+
+    system_file, index, bundled = _FONT_SOURCES[name]
+    for directory in _SYSTEM_FONT_DIRS:
+        path = os.path.join(directory, system_file)
+        if os.path.isfile(path):
+            return path, index
+    return os.path.join(_FONT_DIR, bundled), 0
+
+
 def register_fonts():
     if FONT in pdfmetrics.getRegisteredFontNames():
         return
-    pdfmetrics.registerFont(TTFont(FONT, os.path.join(_FONT_DIR, "BIZUDGothic-Regular.ttf")))
-    pdfmetrics.registerFont(TTFont(FONT_BOLD, os.path.join(_FONT_DIR, "BIZUDGothic-Bold.ttf")))
+    for name in (FONT, FONT_BOLD):
+        path, index = font_source(name)
+        try:
+            pdfmetrics.registerFont(TTFont(name, path, subfontIndex=index))
+        except Exception:                        # an unreadable system font: use the bundled one
+            pdfmetrics.registerFont(TTFont(name, os.path.join(_FONT_DIR, _FONT_SOURCES[name][2])))
 
 
 def text_width(text, font, size):
