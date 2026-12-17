@@ -1,4 +1,5 @@
 import importlib.util
+import logging
 import os
 import signal
 import socket
@@ -350,6 +351,19 @@ def _is_loopback_host(host):
     return name in ("127.0.0.1", "localhost", "::1", "[::1]") or name.startswith("127.")
 
 
+def _console_address(host, port, url, open_browser):
+    # Editors such as Cursor / VS Code open URLs printed in their terminal in a
+    # built-in browser pane, duplicating the standalone GUI window.
+    if open_browser:
+        return "{0} port {1}".format(host, port)
+    return url
+
+
+class _HideStartupUrlFilter(logging.Filter):
+    def filter(self, record):
+        return not str(record.msg).startswith("Uvicorn running on")
+
+
 def _port_is_open(host, port):
     try:
         with socket.create_connection((host, port), timeout=0.3):
@@ -369,9 +383,10 @@ def run_server(
     from stb_gui.model_json import project_root
 
     url = gui_open_url(host, port)
+    address = _console_address(host, port, url, open_browser)
 
     if _port_is_open(host, port):
-        print("Structural Toolbox: already running at {0}".format(url))
+        print("Structural Toolbox: already running at {0}".format(address))
         print("  project root: {0}".format(project_root()))
         print("  Opening a new GUI window for it. To stop that server, close its GUI window.")
         if open_browser:
@@ -407,7 +422,7 @@ def run_server(
     set_external_models_allowed(_is_loopback_host(host))
     app = create_app(default_model=default_model, exit_with_browser=exit_with_browser)
 
-    print("Structural Toolbox: {0}".format(url))
+    print("Structural Toolbox: {0}".format(address))
     print("  project root: {0}".format(project_root()))
     try:
         from stb_engine import runtime
@@ -457,11 +472,14 @@ def run_server(
             },
         }
 
-    uvicorn.run(
+    config = uvicorn.Config(
         app,
         host=host,
         port=port,
         log_level="info",
         log_config=log_config,
     )
+    if open_browser:
+        logging.getLogger("uvicorn.error").addFilter(_HideStartupUrlFilter())
+    uvicorn.Server(config).run()
     return "stopped"

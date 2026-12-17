@@ -1,0 +1,4 @@
+Structural Toolbox: 127.0.0.1 port 8799
+  project root: C:\Users\bunji\GitCodes\StructuralToolBox_V2
+  python: C:\Users\bunji\GitCodes\StructuralToolBox_V2\.venv\Scripts\python.exe (venv)
+  Close the GUI window or press Ctrl+C here to stop the server.
