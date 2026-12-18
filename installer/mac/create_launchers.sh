@@ -88,7 +88,7 @@ bash \"$DEST/Install_once.command\""
       wait "$PID"
       RC=$?
       if [[ "$RC" -ne 0 && "$RC" -ne 10 ]]; then
-        alert "Structural Toolbox を起動できませんでした（終了コード $RC）。
+        alert "Structural Toolbox を起動できませんでした（終了コード ${RC}）。
 ログ: $LOG"
       fi
       exit "$RC"

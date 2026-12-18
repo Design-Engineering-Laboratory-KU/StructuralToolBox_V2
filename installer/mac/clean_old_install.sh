@@ -109,7 +109,7 @@ clean_install() {
   if [[ "$root" != "$TARGET" ]]; then
     rmdir "$root" 2>/dev/null || true
   fi
-  echo "  残したファイル: $kept、移したファイル: $moved、削除できなかったファイル: $failed"
+  echo "  残したファイル: ${kept}、移したファイル: ${moved}、削除できなかったファイル: $failed"
   [[ "$failed" -eq 0 ]]
 }
 
