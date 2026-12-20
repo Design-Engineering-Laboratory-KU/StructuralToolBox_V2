@@ -1,84 +1,41 @@
 # Grasshopper Sample Definitions
 
-This folder is reserved for Grasshopper sample files.
+| File | What it shows | Written by |
+| --- | --- | --- |
+| `stb_analyze_rhino8.ghx` | Analyze an existing `.dat` file and look at the results: load cases, displacements, member forces and the deformed shape | `tools/gh_samples/build_analyze_file_ghx.py` |
+| `building_grid_frame.ghx` | Parametric 2-story frame built with `STb Grid Frame`, with materials, sections, supports and loads | `tools/gh_samples/build_grid_frame_ghx.py`, then edited in Grasshopper |
 
-## Why the sample is not hand-written
+Both need `StbGrasshopper.gha` (Rhino 8). The installer puts it in the Grasshopper
+libraries folder.
 
-`.ghx` is XML, but it is a serialized Grasshopper document. Each component writes
-its own internal data, identifiers, parameter layout, and connection state. A
-hand-written `.ghx` can look valid as XML but still fail to open or fail to bind
-to the intended components.
+## Use `stb_analyze_rhino8.ghx`
 
-For this project, create `.ghx` samples from Rhino 8 / Grasshopper itself after
-loading `StbGrasshopper.gha`.
+1. Open the file in Grasshopper.
+2. Replace the text of the `DAT Path` panel with the full path of a `.dat` file,
+   for example `data/building_2f_x1y2.dat` in the Structural Toolbox install folder.
+3. Turn `Run` on. The `Summary` panel shows whether the analysis succeeded.
+4. `LC` picks the load case shown by `STB Disp`, `STB Forces` and `STB Def`.
 
-## Create `stb_analyze_rhino8.ghx`
+`Python Exe` and `Repo Root` are empty, so the installed Structural Toolbox is found
+automatically. See `grasshopper/gha/README.md` for the search order.
 
-1. Build the `.gha`:
+## How the samples are written
 
-   Windows:
+`.ghx` is XML, but it is a serialized Grasshopper document: each component stores
+its identifier, parameter layout and connections. The scripts in `tools/gh_samples`
+write that structure directly, using the component GUIDs and the input and output
+order of `grasshopper/gha/*.cs`. When a component gains or loses a parameter, update
+the script and write the sample again:
 
-   ```powershell
-   dotnet build grasshopper\gha\StbGrasshopper.csproj -c Release
-   ```
+```bash
+python tools/gh_samples/build_analyze_file_ghx.py
+```
 
-   macOS:
+Open a written sample in Grasshopper once before releasing it. A file can be valid
+XML and still fail to bind to the components.
 
-   ```bash
-   dotnet build grasshopper/gha/StbGrasshopper.csproj -c Release
-   ```
-
-2. Open Rhino 8 and start Grasshopper.
-
-3. Load the compiled file:
-
-   ```text
-   grasshopper/gha/bin/Release/StbGrasshopper.gha
-   ```
-
-4. Create a sample definition with these components:
-
-   - `STB Analyze`
-   - `STB Load Cases`
-   - `STB Displacements`
-   - `STB Forces`
-   - `STB Deformed Shape`
-
-5. Set the `STB Analyze` inputs:
-
-   ```text
-   DAT Path:   <path to>/data/UK_240416_floors_1to3_diaphragm.dat
-   Python Exe: (empty — auto-detected)
-   Repo Root:  (empty — auto-detected)
-   Run:        false initially, then true
-   Load Case:  -1
-   ```
-
-   Set `Repo Root` only to point at a specific checkout, and `Python Exe` only to
-   override the interpreter. See `grasshopper/gha/README.md` for the search order.
-
-6. Set result display load cases:
-
-   ```text
-   STB Displacements.Load Case = 0
-   STB Forces.Load Case = 0
-   STB Deformed Shape.Load Case = 0
-   ```
-
-7. Connect:
-
-   ```text
-   STB Analyze.Results -> STB Load Cases.Results
-   STB Analyze.Results -> STB Displacements.Results
-   STB Analyze.Results -> STB Forces.Results
-   STB Analyze.Results -> STB Deformed Shape.Results
-   ```
-
-8. Save as:
-
-   ```text
-   grasshopper/samples/stb_analyze_rhino8.ghx
-   ```
+`building_grid_frame.ghx` was edited in Grasshopper after it was written, so running
+its script again replaces those edits.
 
 ## Notes for cross-platform use
 

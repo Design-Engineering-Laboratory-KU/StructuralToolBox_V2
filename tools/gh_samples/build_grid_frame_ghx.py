@@ -513,7 +513,7 @@ def build():
     return doc
 
 
-def write(doc, path):
+def write(doc, path, description="Parametric version of data/building_2f_x1y2.dat"):
     root = ET.Element("Archive", {"name": "Root"})
     top = items_of(root)
     item(top, "ArchiveVersion", "gh_version", 80, {"Major": 0, "Minor": 2, "Revision": 2})
@@ -532,7 +532,7 @@ def write(doc, path):
     props = chunk(parts, "DefinitionProperties")
     p_items = items_of(props)
     item(p_items, "Date", "gh_date", 8, "639178337510151384")
-    s(p_items, "Description", "Parametric version of data/building_2f_x1y2.dat")
+    s(p_items, "Description", description)
     b(p_items, "KeepOpen", False)
     s(p_items, "Name", os.path.basename(path))
     i32(items_of(chunk(chunks_of(props), "Revisions")), "RevisionCount", 0)

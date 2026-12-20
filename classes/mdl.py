@@ -90,6 +90,8 @@ class Mdl:
         self.wwalls     = _wwalls if _wwalls is not None else []
         self.wshears    = _wshears if _wshears is not None else []
         self.wwelems    = []  # WOOD_RATED_WALL MODEL=3 wall elements (reporting view)
+        self.nmass      = []  # NMAS nodal masses (eigenvalue analysis)
+        self.modal      = None  # ModalResult, set by ModalSolve
         self.input_warnings = list(_input_warnings) if _input_warnings is not None else []
         self.dassocs    = []
         self.mpcs       = []

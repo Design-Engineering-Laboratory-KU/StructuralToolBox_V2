@@ -40,3 +40,29 @@ class Nd:
 
         return lns
     
+
+
+class NMas:
+    """Mass added at a node (NMAS), used by the eigenvalue analysis only."""
+
+    def __init__(self, _nid: int, _mass: float):
+
+        self.nid  = _nid
+        self.mass = _mass  # [kg]
+
+        self.nd   = None
+
+    def FindNd(self, nodes_by_id):
+
+        try:
+            self.nd = nodes_by_id[self.nid]
+        except KeyError:
+            raise IndexError("NMAS refers to missing NODE id: {0}".format(self.nid)) from None
+
+    def OutputNMasInfo(self):
+
+        props = ["NMAS",
+                 "{0: >6}".format(self.nid),
+                 "{0: >10.4f}".format(self.mass * 1e-3)]  # [kg] -> [t]
+
+        return ', '.join(props) + "\n"

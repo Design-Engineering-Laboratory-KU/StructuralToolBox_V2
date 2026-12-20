@@ -44,6 +44,7 @@ Old files may still contain `LOAD` lines (e.g. `data/input01.dat`); those lines 
 | Member point loads (EPLD) | kN | |
 | Area loads (ALOD) | kN/m² | |
 | Gravity (GLOD) | m/s² | Components gx, gy, gz |
+| Nodal mass (NMAS) | t | 1 t = 1000 kg; eigenvalue analysis only |
 | EJNT spring values | kNm/rad | Optional; blank = default rigid offsets |
 | Element beta (ELEM) | degrees | |
 | Diaphragm material Ex, Ey, Gxy | N/mm² | Converted internally to N/m² |
@@ -467,6 +468,31 @@ Acceleration components in **m/s²** (e.g. `0, 0, -9.80665` for downward Z).
 
 ---
 
+## Mass (eigenvalue analysis)
+
+### `NMAS` — mass added at a node
+
+```
+NMAS, NODE_ID, MASS
+```
+
+Mass in **t** (1 t = 1000 kg), zero or positive. It is used only by the
+eigenvalue analysis (`stb modal`, **Modal…** in the GUI), where it acts on the
+node's translations. It is **not a load**: `stb solve` ignores it, so add a
+`PLOD` or other load as well if the same item should also weigh on the
+structure. Several `NMAS` lines for one node add up.
+
+Example (2 t at node 1):
+
+```
+NMAS, 1, 2.0
+```
+
+The rest of the mass comes from the loads; see
+[Eigenvalue analysis](#eigenvalue-analysis-stb-modal).
+
+---
+
 ## Load cases and combinations (optional)
 
 ### `LNME` — load case type (optional metadata)
@@ -577,6 +603,57 @@ Reading results from a script (`e.forces` sign convention, reactions, diaphragm 
 
 ---
 
+## Eigenvalue analysis (`stb modal`)
+
+```bash
+.venv/bin/stb modal mymodel.dat -o mymodel.eig -n 6
+```
+
+Solves K φ = ω² M φ with the stiffness, diaphragm ties and supports of the
+static analysis, and writes the natural periods, frequencies, participation
+factors, effective mass ratios and mode shapes.
+
+**Mass.** A lumped mass on the nodal translations (no rotational inertia),
+the sum of:
+
+1. **Load cases.** The downward nodal loads of the chosen load cases, divided
+   by g = 9.80665 m/s². All load kinds count (`PLOD`, `ELOD`, `EPLD`, `ALOD`,
+   `GLOD` self-weight); member loads go to the member's end nodes. By default
+   these are the seismic-weight cases, `LNME` TYPE 1 (DL) and TYPE 3 (LL(E)).
+   Upward loads are taken as zero mass, with a warning.
+2. **`NMAS` records.**
+
+| Option | Effect |
+|--------|--------|
+| `-n`, `--modes N` | Number of modes (default 6) |
+| `--mass-lc auto` | Mass from `LNME` TYPE 1 and 3 load cases (default) |
+| `--mass-lc none` | `NMAS` masses only |
+| `--mass-lc 1,3:0.5` | Named load cases, each with an optional factor |
+| `--vertical` | Put the mass on Z too (default: X and Y only, for the horizontal periods of a building) |
+
+**Output (`.eig`).**
+
+| Tag | Content |
+|-----|---------|
+| `MODE` | Mode number, period T (s), frequency f (Hz), ω (rad/s), then per mass direction: participation factor β, effective mass ratio, cumulative effective mass ratio |
+| `MASS` | Mass lumped at each node (t) |
+| `MSHP` | Mode shape: `MSHP, MODE, NODE, DX, DY, DZ, RX, RY, RZ` |
+
+Mode shapes are scaled so that the largest translation is +1, and β is given
+for that scaling. The effective mass ratios are relative to the mass on the
+free degrees of freedom (mass on supported DOF is left out), so they add up to
+1 over all modes.
+
+A model with no mass, with mass only on supports, or with a mechanism that
+carries mass stops with an analysis error (exit code 2).
+
+From Python: `modal_model(mdl, num_modes=6, mass_load_cases="auto", vertical=False)`
+returns the result (also kept in `mdl.modal`): `periods`, `frequencies`,
+`omegas`, `participation`, `effective_mass_ratio`, `shapes`, `node_mass_kg`.
+`format_modal_results(mdl)` gives the `.eig` text.
+
+---
+
 ## Suggested order when writing a new file
 
 1. `MATE`, `SECT`
@@ -584,6 +661,7 @@ Reading results from a script (`e.forces` sign convention, reactions, diaphragm 
 3. `ELEM` (and optional `EJNT`)
 4. `CONS`
 5. `PLOD`, `ELOD`, `EPLD`, `ALOD`, `GLOD` (and optional `LNME`, `LCMB`)
+   - optional `NMAS` for the eigenvalue analysis
 6. Optional `AXIS`, `PLOT` (mainly for GUI)
 
 Validate before solving:

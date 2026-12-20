@@ -44,7 +44,6 @@ FULL_ONLY_PATHS = (
     "docs/report_gap_map.md",
     "data/practice_wood_single_story.dat",
     "data/sample_wall_quantity_2f.dat",
-    "report.md",
     "scripts/profile_loads_api.py",
     "scripts/profile_loads_view.py",
     # The test suite exercises every Full feature.

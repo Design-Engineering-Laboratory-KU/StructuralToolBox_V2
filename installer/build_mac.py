@@ -47,6 +47,7 @@ SKIP_DIR_NAMES = {
     "student",
     ".idea",
     ".vscode",
+    ".claude",
     ".bench",
     "structural_toolbox.egg-info",
     "bin",
@@ -69,6 +70,11 @@ ARCHIVES = {
     "python-standalone-arm64": "aarch64-apple-darwin",
     "python-standalone-x64": "x86_64-apple-darwin",
 }
+
+# The window app is compiled for both CPU types. create_launchers.sh uses it
+# only on this macOS version or later (the Intel slice cannot target older ones).
+NATIVE_APP_ARCHS = ("arm64", "x86_64")
+NATIVE_APP_MIN_MACOS = "13.0"
 
 PKG_IDENTIFIER = "org.structuraltoolbox.mac"
 # The version comes from the VERSION file at the repository root.
@@ -260,6 +266,38 @@ def include_grasshopper(payload: Path) -> None:
         print(f"OK: Grasshopper plugin ({artifact})")
     else:
         print("warning: StbGrasshopper.gha not included")
+
+
+def include_native_app(payload: Path) -> None:
+    """Compile the macOS window app that shows the GUI without a browser.
+
+    It needs the Swift compiler, so only a build on a Mac includes it. Without
+    it create_launchers.sh installs the launcher that opens the browser.
+    """
+
+    source = MAC / "StructuralToolboxApp.swift"
+    if sys.platform != "darwin" or not shutil.which("swiftc") or not shutil.which("lipo"):
+        print("warning: native macOS app not included (built only on a Mac with swiftc); "
+              "the launcher will open the browser instead")
+        return
+    print("Building native macOS app...")
+    work = DIST / "_native_app_build"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    slices = []
+    for arch in NATIVE_APP_ARCHS:
+        out = work / f"StructuralToolboxApp-{arch}"
+        target = f"{arch}-apple-macos{NATIVE_APP_MIN_MACOS}"
+        result = subprocess.run(["swiftc", "-O", "-target", target, "-o", str(out), str(source)], cwd=work)
+        if result.returncode != 0 or not out.is_file():
+            raise SystemExit(f"Native macOS app build failed for {arch}: {source}")
+        slices.append(str(out))
+    dest = payload / "mac_app" / "StructuralToolboxApp"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.check_call(["lipo", "-create", "-output", str(dest), *slices])
+    dest.chmod(0o755)
+    print(f"OK: native macOS app ({', '.join(NATIVE_APP_ARCHS)})")
 
 
 def extract_python(archive: Path, dest: Path) -> None:
@@ -656,6 +694,7 @@ def main() -> None:
     install_scripts(payload)
     include_wheels(payload, edition)
     include_grasshopper(payload)
+    include_native_app(payload)
     verify_payload(payload)
     # Last step: lists every shipped file so later upgrades keep only user models.
     write_manifest.write(payload)

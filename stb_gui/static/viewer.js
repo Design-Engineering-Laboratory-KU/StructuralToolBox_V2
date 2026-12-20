@@ -185,6 +185,7 @@ const el = {
   btnReload: document.getElementById("btnReload"),
   btnSolve: document.getElementById("btnSolve"),
   btnInput: document.getElementById("btnInput"),
+  btnModal: document.getElementById("btnModal"),
   btnProject: document.getElementById("btnProject"),
   btnLoads: document.getElementById("btnLoads"),
   btnPractice: document.getElementById("btnPractice"),
@@ -9087,6 +9088,7 @@ const CHILD_WINDOW_NAMES = {
   project: "stb_gui_project",
   loadsVerify: "stb_loads_verify",
   practiceVerify: "stb_practice_verify",
+  modal: "stb_modal",
   wallQuantity: "stb_wall_quantity",
   report: "stb_report_output",
   results: "stb_gui_results",
@@ -10389,6 +10391,34 @@ function prefetchLoadsVerifyView(path) {
   }
 }
 
+function openModalWindow() {
+  const path = getCurrentModelPath();
+  if (!path) {
+    setStatus("Open a model before using Modal…");
+    return;
+  }
+  let url;
+  try {
+    url = guiApiUrl(
+      "/static/modal.html?path=" + encodeURIComponent(path),
+      window
+    );
+  } catch (ex) {
+    setStatus("Error: " + ex.message);
+    return;
+  }
+  const w = openNamedChildUrl(
+    "modal",
+    url,
+    "width=1280,height=820,scrollbars=yes,resizable=yes"
+  );
+  if (!w) {
+    setStatus("Popup blocked — allow popups for this site");
+    return;
+  }
+  setStatus(path + " — eigenvalue analysis opened");
+}
+
 function openLoadsVerifyWindow() {
   const path = getCurrentModelPath();
   if (!path) {
@@ -11268,6 +11298,9 @@ if (el.btnClearSelection) {
 }
 
 el.btnInput.addEventListener("click", () => openInputWindow());
+if (el.btnModal) {
+  el.btnModal.addEventListener("click", () => openModalWindow());
+}
 if (el.btnProject) {
   el.btnProject.addEventListener("click", () => openProjectWindow());
 }

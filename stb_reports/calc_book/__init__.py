@@ -104,13 +104,20 @@ def append_attachments(output_path, paths) -> int:
 
     writer = PdfWriter(clone_from=str(output_path))
     added = 0
-    parent = writer.add_outline_item("添付資料", len(writer.pages))
+    # A bookmark to a page that is not in the file yet is stored as a bare page
+    # number, which PDF viewers need not follow. So the pages go in first.
+    starts = []
     for path in paths:
         reader = PdfReader(path)
-        writer.add_outline_item(os.path.basename(path), len(writer.pages), parent=parent)
+        starts.append(len(writer.pages))
         for page in reader.pages:
             writer.add_page(page)
             added += 1
+    bookmarked = [(path, start) for path, start in zip(paths, starts) if start < len(writer.pages)]
+    if bookmarked:
+        parent = writer.add_outline_item(title="添付資料", page_number=bookmarked[0][1])
+        for path, start in bookmarked:
+            writer.add_outline_item(title=os.path.basename(path), page_number=start, parent=parent)
     with open(output_path, "wb") as fh:
         writer.write(fh)
     return added

@@ -629,7 +629,7 @@ If `seismic_masses` is omitted, legacy **`base_mass_policy`** redistribution app
 
 ### 設計用一次固有周期と高さ
 
-`load_conditions.seismic` の `design_period_s`（周期の直接入力）、`height_m`（高さ）、`steel_ratio_alpha`（α）で決まります。未入力のときは T = (0.02 + 0.01α)h で、h は階高の合計です。α は、`building.structure` が木造・鉄骨造（`wood`、`steel`、`木造…`、`鉄骨造` など。`鉄骨鉄筋コンクリート造` は除く）なら 1（T = 0.03h）、それ以外は 0 です。混構造などは `steel_ratio_alpha` に木造・鉄骨造の階の高さの比を入力します（入力した値が優先）。固有値解析は行いません。計算書の §4.6 に、T の式と h・α の出どころを 1 行で示します。木造・鉄骨造で α に 1 未満の値を入力したときは、注記が出ます。§1.1 には、入力した高さ（`height_m`、なければ壁量計算の `building_height_m`）と、モデルの節点の高さの範囲を分けて示します。
+`load_conditions.seismic` の `design_period_s`（周期の直接入力）、`height_m`（高さ）、`steel_ratio_alpha`（α）で決まります。未入力のときは T = (0.02 + 0.01α)h で、h は階高の合計です。α は、`building.structure` が木造・鉄骨造（`wood`、`steel`、`木造…`、`鉄骨造` など。`鉄骨鉄筋コンクリート造` は除く）なら 1（T = 0.03h）、それ以外は 0 です。混構造などは `steel_ratio_alpha` に木造・鉄骨造の階の高さの比を入力します（入力した値が優先）。地震力の計算では固有値解析の結果を使いません（固有周期そのものは `stb modal` または GUI の「固有値…」で求められます。[input_format.md](input_format.md#eigenvalue-analysis-stb-modal) を参照）。計算書の §4.6 に、T の式と h・α の出どころを 1 行で示します。木造・鉄骨造で α に 1 未満の値を入力したときは、注記が出ます。§1.1 には、入力した高さ（`height_m`、なければ壁量計算の `building_height_m`）と、モデルの節点の高さの範囲を分けて示します。
 
 ## Python API
 

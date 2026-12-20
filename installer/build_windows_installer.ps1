@@ -74,7 +74,7 @@ function Test-PayloadLayout {
     }
     # The Start-menu guide shortcut needs this file, whose name is not ASCII.
     $guides = Get-ChildItem -LiteralPath $Dir -File -Filter '*.md' |
-        Where-Object { $_.Name -notin @('README.md', 'report.md') }
+        Where-Object { $_.Name -ne 'README.md' }
     if (-not $guides) {
         throw "Invalid payload (guides are missing): $Dir"
     }

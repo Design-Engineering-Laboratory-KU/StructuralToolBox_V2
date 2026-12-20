@@ -296,6 +296,12 @@ class TestPdfOutput(unittest.TestCase):
             self.assertEqual(len(reader.pages), before + 2)
             titles = [item.title for item in reader.outline if not isinstance(item, list)]
             self.assertIn("添付資料", titles)
+            # Both bookmarks must point at the first attached page itself.
+            top = [item for item in reader.outline if not isinstance(item, list) and item.title == "添付資料"][0]
+            child = [item for item in reader.outline if isinstance(item, list)][-1][0]
+            self.assertEqual(child.title, "ground.pdf")
+            for item in (top, child):
+                self.assertEqual(reader.get_destination_page_number(item), before)
 
     def test_missing_attachment_is_an_error(self):
         mdl, project = self._sample()

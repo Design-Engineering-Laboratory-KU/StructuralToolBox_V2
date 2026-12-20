@@ -134,7 +134,10 @@ def _mac(mode, initial_dir, title, file_filter, default_name):
         command = "choose file with prompt " + _applescript_text(title) + location
     script = (
         "tell application (path to frontmost application as text)\n"
-        "  set chosen to " + command + "\n"
+        # AppleScript gives up after 2 minutes by default (error -1712) while the dialog is still open.
+        "  with timeout of " + str(DIALOG_TIMEOUT_S) + " seconds\n"
+        "    set chosen to " + command + "\n"
+        "  end timeout\n"
         "end tell\n"
         "POSIX path of chosen"
     )

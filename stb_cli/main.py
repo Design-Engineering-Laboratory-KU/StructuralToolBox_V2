@@ -182,6 +182,86 @@ def cmd_solve(args):
     return EXIT_OK
 
 
+def _parse_mass_load_cases(text):
+    """'auto', 'none' or '1,3:0.5' (load case[:factor], comma separated)."""
+
+    value = (text or "auto").strip().lower()
+    if value == "auto":
+        return "auto"
+    if value in ("none", ""):
+        return {}
+    factors = {}
+    for part in value.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        lc, _, factor = part.partition(":")
+        factors[int(lc)] = float(factor) if factor.strip() else 1.0
+    return factors
+
+
+def cmd_modal(args):
+    _ensure_project_root_on_path()
+    from stb_engine import parse_input, modal_model, format_modal_results
+    from stb_engine.errors import StbParseError, StbSolveError
+
+    try:
+        mass_load_cases = _parse_mass_load_cases(args.mass_lc)
+    except ValueError:
+        _stderr("Invalid --mass-lc: " + str(args.mass_lc))
+        return EXIT_INPUT
+    if args.modes < 1:
+        _stderr("--modes must be 1 or more")
+        return EXIT_INPUT
+
+    try:
+        lines = _read_lines(args.input)
+        mdl = parse_input(lines)
+        mdl.filepath = os.path.abspath(args.input)
+    except IOError as ex:
+        _stderr(str(ex))
+        return EXIT_INPUT
+    except StbParseError as ex:
+        _stderr("Parse error: " + str(ex))
+        return EXIT_INPUT
+
+    try:
+        res = modal_model(
+            mdl,
+            num_modes=args.modes,
+            mass_load_cases=mass_load_cases,
+            vertical=args.vertical,
+        )
+        txt = format_modal_results(mdl)
+    except StbSolveError as ex:
+        _stderr("Analysis error: " + str(ex))
+        return EXIT_SOLVE
+
+    if not args.quiet:
+        for w in res.warnings:
+            _stderr("Warning: " + w)
+
+    if args.verbose:
+        print("Eigenvalue analysis: " + args.input)
+        print("  modes:      " + str(res.num_modes))
+        print("  T1:         {0:.5f} s ({1:.5f} Hz)".format(res.periods[0], res.frequencies[0]))
+
+    if args.output != None:
+        out_path = args.output
+        out_dir = os.path.dirname(os.path.abspath(out_path))
+        if out_dir != "" and not os.path.isdir(out_dir):
+            os.makedirs(out_dir)
+        f = open(out_path, "w")
+        f.write(txt)
+        f.close()
+        if args.verbose:
+            print("  written:    " + out_path)
+    else:
+        sys.stdout.write(txt)
+
+    return EXIT_OK
+
+
 def cmd_gui(args):
     _ensure_project_root_on_path()
     # Launched without a console (pythonw.exe): send output to a log file.
@@ -279,6 +359,32 @@ def _build_parser():
         help="Output results file (.out; default: stdout)",
     )
     p_sol.set_defaults(func=cmd_solve)
+
+    p_mod = sub.add_parser(
+        "modal",
+        parents=[common],
+        help="Run eigenvalue analysis (natural periods and mode shapes)",
+    )
+    p_mod.add_argument("input", help="Input model file")
+    p_mod.add_argument(
+        "-o", "--output",
+        help="Output results file (.eig; default: stdout)",
+    )
+    p_mod.add_argument(
+        "-n", "--modes", type=int, default=6,
+        help="Number of modes (default: 6)",
+    )
+    p_mod.add_argument(
+        "--mass-lc", default="auto",
+        help="Load cases whose vertical loads become mass: 'auto' "
+             "(LNME TYPE 1 and 3; default), 'none' (NMAS only) or a list "
+             "such as '1,3:0.5' (load case[:factor])",
+    )
+    p_mod.add_argument(
+        "--vertical", action="store_true",
+        help="Put the mass on the vertical (Z) translation too",
+    )
+    p_mod.set_defaults(func=cmd_modal)
 
     if importlib.util.find_spec("stb_cli.full_commands") is not None:
         importlib.import_module("stb_cli.full_commands").register(sub, common)

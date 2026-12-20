@@ -52,6 +52,56 @@ def solve_model(mdl, stability="error"):
     return mdl
 
 
+def resolve_mass_load_cases(mdl):
+    """Load cases whose vertical loads define the mass, as ({lc: factor}, notes).
+
+    These are the seismic-weight cases: LNME TYPE 1 (DL) and TYPE 3 (LL(E)),
+    with the same fallbacks as the seismic load calculation.
+    """
+
+    from stb_loads.load_cases import resolve_seismic_weight_load_case_factors
+
+    factors, notes = resolve_seismic_weight_load_case_factors(mdl)
+    known = set(mdl.lcs or [])
+    return {lc: f for lc, f in factors.items() if lc in known}, list(notes)
+
+
+def modal_model(mdl, num_modes=6, mass_load_cases="auto", vertical=False):
+    """Run the eigenvalue analysis on the model; the result is ``mdl.modal``.
+
+    mass_load_cases: "auto" takes the seismic-weight load cases, a
+    {load case: factor} dict names them, and None or {} uses only the masses
+    added at nodes (NMAS). NMAS masses are always included.
+    vertical=True also puts the mass on the Z translations.
+    """
+
+    from classes.modal import ModalSolve
+
+    notes = []
+    try:
+        if isinstance(mass_load_cases, str):
+            if mass_load_cases != "auto":
+                raise ValueError("mass_load_cases must be 'auto', a dict or None")
+            mass_load_cases, notes = resolve_mass_load_cases(mdl)
+            if not mass_load_cases and getattr(mdl, "nmass", None):
+                # NMAS alone defines the mass; a missing weight case is not news.
+                notes = []
+        ModalSolve(mdl, num_modes, mass_load_cases, vertical)
+    except Exception as ex:
+        raise StbSolveError(str(ex))
+
+    mdl.modal.warnings = notes + list(mdl.modal.warnings)
+    return mdl.modal
+
+
+def format_modal_results(mdl):
+    """Format the eigenvalue analysis result as text (the .eig file)."""
+
+    from classes.modal import FormatModalResults
+
+    return FormatModalResults(mdl)
+
+
 def format_results(mdl):
     """Format analysis results as text (same layout as the GUI output pane)."""
 

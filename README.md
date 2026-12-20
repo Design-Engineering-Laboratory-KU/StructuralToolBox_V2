@@ -1,6 +1,6 @@
 # Structural Toolbox
 
-3D linear static analysis for frame structures. Use the **CLI** (`stb solve`) and **browser application** (`stb gui`); the headless engine (`stb_engine`) is the shared solver core.
+3D linear static analysis and eigenvalue (natural frequency) analysis for frame structures. Use the **CLI** (`stb solve`) and **browser application** (`stb gui`); the headless engine (`stb_engine`) is the shared solver core.
 
 ## Virtual environment (each PC)
 
@@ -17,7 +17,7 @@ Multi-machine / Dropbox notes: [docs/setup_venv.md](docs/setup_venv.md).
 
 ### Installers (Windows 11 / macOS)
 
-For classroom/home use without Git: build a Windows Setup.exe ([installer/build_windows_installer.ps1](installer/build_windows_installer.ps1), bundles **Windows embeddable Python**) or a Mac installer ([installer/build_mac.ps1](installer/build_mac.ps1)). Users do not install Python themselves. Guide: [docs/インストール.md](docs/インストール.md). Building the installers: [docs/インストーラ作成.md](docs/インストーラ作成.md), [installer/README.md](installer/README.md).
+For classroom/home use without Git: build a Windows Setup.exe ([installer/build_windows_installer.ps1](installer/build_windows_installer.ps1), bundles **Windows embeddable Python**) or a Mac installer ([installer/build_mac.ps1](installer/build_mac.ps1)). Users do not install Python themselves. Guide: [docs/インストール.md](docs/インストール.md). Building the installers: [docs/インストーラ作成.md](docs/インストーラ作成.md).
 
 ## Command-line interface (Phase 1)
 
@@ -67,6 +67,9 @@ stb solve data/input01.dat -o tests/_tmp_out/input01.out
 # Same without installing (from project root)
 .venv/bin/python -m stb_cli solve data/input01.dat -o tests/_tmp_out/input01.out
 
+# Eigenvalue analysis: natural periods, frequencies and mode shapes
+stb modal data/building_4f_x4y2.dat -o tests/_tmp_out/building_4f.eig -n 6
+
 # Parse input only (no solve)
 stb validate data/input01.dat -v
 
@@ -93,6 +96,8 @@ stb version
 
 Open http://127.0.0.1:8765/ — drag to orbit, scroll to zoom. Main bar: model, **Solve**, **Results** (forces, LC, deformation), **Options** (load arrow / label sizes; settings persist).
 
+**Modal…** (固有値…) runs the eigenvalue analysis (`stb modal`) on the open model and opens a window with the table of natural periods, participation factors and effective mass ratios, and the animated mode shape of the selected mode. The mass comes from the dead-load / seismic live-load cases (`LNME` TYPE 1 and 3) plus the masses added at nodes with `NMAS` records; see [docs/input_format.md](docs/input_format.md#eigenvalue-analysis-stb-modal).
+
 **Report…** (計算書…, advanced mode) runs the same thing as `stb report`: paste the full path of a `.project.json` (or a `.dat` with a sidecar) — it may be outside this folder, e.g. in Dropbox — and the report is written next to it as `<name>_report.html` (or to the path you enter, `.html` / `.md`), then opened in a new window. The last paths are remembered in the browser. The same window also writes the **wall-quantity report** (壁量計算書, `stb wallcalc`), and both can be saved as **PDF** in the calculation-book layout (A4: cover, table of contents with bookmarks, page header and footer, § chapters; the wall-quantity PDF also draws the 耐力壁配置図 and N値 plans). The CLI accepts `-o report.pdf` too.
 
 Stop the server with **Ctrl+C**.
@@ -101,7 +106,7 @@ Stop the server with **Ctrl+C**.
 
 | Flag | Effect |
 |------|--------|
-| `-o`, `--output` | Result file (`.out`; `solve` only; default is stdout) |
+| `-o`, `--output` | Result file (`.out` for `solve`, `.eig` for `modal`; default is stdout) |
 | `-q`, `--quiet` | Suppress solver progress messages on stderr/stdout |
 | `-v`, `--verbose` | Print status (node count, load cases, output path) |
 
@@ -125,7 +130,7 @@ print('load cases:', mdl.lcs)
 "
 ```
 
-**Public API:** `parse_input`, `solve_model`, `format_results`, `run_from_lines`, `run_from_file`
+**Public API:** `parse_input`, `solve_model`, `format_results`, `run_from_lines`, `run_from_file`, `modal_model`, `format_modal_results`
 
 **Exceptions:** `StbParseError`, `StbSolveError`
 

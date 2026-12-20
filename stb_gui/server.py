@@ -180,6 +180,21 @@ def create_app(default_model=None, watch_client=False, exit_with_browser=None):
         from fastapi.responses import PlainTextResponse
         return PlainTextResponse(txt, media_type="text/plain; charset=utf-8")
 
+    @app.get("/api/modal")
+    def api_modal(
+        path: str = Query(..., description="Relative path under project root"),
+        modes: int = Query(6, description="Number of modes"),
+        mass_lc: str = Query("auto", description="auto, none, or '1,3:0.5'"),
+        vertical: int = Query(0, description="1 to put mass on Z too"),
+    ):
+        from stb_gui.modal_view import build_modal_view
+
+        try:
+            data = build_modal_view(path, modes=modes, mass_lc=mass_lc, vertical=(vertical == 1))
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex))
+        return JSONResponse(data)
+
     @app.get("/api/input")
     def api_input(
         path: str = Query(..., description="Relative path under project root"),

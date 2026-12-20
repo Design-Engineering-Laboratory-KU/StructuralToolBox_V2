@@ -105,6 +105,10 @@ PLOD_FMTS = [">6", ">4", ">8", ">8", ">8", ">8", ">8", ">8"]
 PLOD_NAMES = ["NODE", "LC", "PX", "PY", "PZ", "MX", "MY", "MZ"]
 PLOD_UNITS = ["", "", "kN", "kN", "kN", "kNm", "kNm", "kNm"]
 
+NMAS_FMTS = [">6", ">10"]
+NMAS_NAMES = ["NODE", "MASS"]
+NMAS_UNITS = ["", "t"]
+
 ELOD_FMTS = [">6", ">4", ">4", ">8", ">8", ">8", ">8", ">8", ">8", ">6", ">6"]
 ELOD_NAMES = ["ELEM", "LC", "EG", "WXi", "WYi", "WZi", "WXj", "WYj", "WZj", "T0", "T1"]
 ELOD_UNITS = ["", "", "", "kN/m", "kN/m", "kN/m", "kN/m", "kN/m", "kN/m", "-", "-"]
@@ -262,6 +266,15 @@ SECTION_HEADERS: dict[str, list[str]] = {
         header_line("PLOD", PLOD_FMTS, PLOD_NAMES),
         unit_line("PLOD", PLOD_FMTS, PLOD_UNITS),
     ],
+    "NMAS": [
+        "# --- NODAL MASS(NMAS) ---",
+        header_line("NMAS", NMAS_FMTS, NMAS_NAMES),
+        unit_line("NMAS", NMAS_FMTS, NMAS_UNITS),
+        *_notes(
+            "#   Mass added at a node for the eigenvalue analysis (stb modal)",
+            "#   Not a load: static analysis ignores it",
+        ),
+    ],
     "ELOD": [
         "# --- ELEMENT LOAD(ELOD) ---",
         header_line("ELOD", ELOD_FMTS, ELOD_NAMES),
@@ -321,6 +334,7 @@ def example_line(key: str) -> str:
         "LNME": record_line("LNME", [">6", ">4"], [1, 1]),
         "LCMB": record_line("LCMB", [">6", ">10", ">6", ">6", ">6", ">6"], [2, "EX(+)", 2.0, 0, 1.0, 1]),
         "PLOD": record_line("PLOD", PLOD_FMTS, [1, 0, 0.0, 0.0, -5.0, 0.0, 0.0, 0.0]),
+        "NMAS": record_line("NMAS", NMAS_FMTS, [1, 2.0]),
         "ELOD": record_line("ELOD", ELOD_FMTS, [0, 0, 0, 0.0, 0.0, -10.0, 0.0, 0.0, -10.0]),
         "EPLD": record_line("EPLD", EPLD_FMTS, [0, 0, 1, 0.0, 0.0, -10.0, 0.5]),
         "ALOD": record_line("ALOD", ALOD_FMTS, [0, 0.0, 0.0, -5.0, 0, 1, 2, 3]),
@@ -345,6 +359,7 @@ RECORD_FMTS: dict[str, list[str]] = {
     "CONS": CONS_FMTS,
     "LNME": LNME_FMTS,
     "PLOD": PLOD_FMTS,
+    "NMAS": NMAS_FMTS,
     "ELOD": ELOD_FMTS,
     "EPLD": EPLD_FMTS,
     "ALOD": ALOD_FMTS,
@@ -442,6 +457,7 @@ NAME_ROWS: dict[str, list[str]] = {
     "CONS": CONS_NAMES,
     "LNME": LNME_NAMES,
     "PLOD": PLOD_NAMES,
+    "NMAS": NMAS_NAMES,
     "ELOD": ELOD_NAMES,
     "EPLD": EPLD_NAMES,
     "ALOD": ALOD_NAMES,
@@ -461,6 +477,7 @@ UNIT_ROWS: dict[str, list[str]] = {
     "WWLL": WWLL_UNITS,
     "EJNT": EJNT_UNITS,
     "PLOD": PLOD_UNITS,
+    "NMAS": NMAS_UNITS,
     "ELOD": ELOD_UNITS,
     "EPLD": EPLD_UNITS,
     "ALOD": ALOD_UNITS,
@@ -556,14 +573,14 @@ def write_dat_text(path: str, text: str) -> None:
 NEW_MODEL_ORDER_ADVANCED = [
     "MATE", "DMAT", "SECT", "NODE", "ELEM", "DIAP", "DREG", "DOPN", "DMEM", "DCON",
     "DLOD", "WWLL", "EJNT", "CONS", "LNME", "LCMB", "PLOD", "ELOD", "EPLD", "ALOD", "GLOD",
-    "AXIS", "PLOT",
+    "NMAS", "AXIS", "PLOT",
 ]
 
 # Simple GUI: no diaphragm (DMAT/DIAP/DREG/DOPN/DMEM/DCON/DLOD), wood wall (WWLL)
 # or CLI plot records.
 NEW_MODEL_ORDER_SIMPLE = [
     "MATE", "SECT", "NODE", "ELEM", "EJNT", "CONS", "LNME", "LCMB",
-    "PLOD", "ELOD", "ALOD", "GLOD",
+    "PLOD", "ELOD", "ALOD", "GLOD", "NMAS",
 ]
 
 

@@ -1,6 +1,6 @@
 import datetime
 
-from nd   import Nd
+from nd   import Nd, NMas
 from elm  import Elm1D
 from ejnt import EJnt
 from mat  import Mat
@@ -93,6 +93,7 @@ def ReadLines(_lns):
     secs  = []
     cons  = []
     lds   = [] 
+    nmass = []
     elds  = []
     alds  = []
     glds  = []
@@ -394,6 +395,15 @@ def ReadLines(_lns):
 
             lds.append(PLd(nid, lc, px, py, pz, mx, my, mz)) 
 
+        elif key == "NMAS":
+
+            nid  =   int(items[1])
+            mass = float(items[2]) * 1e3 # [t] --> [kg]
+            if mass < 0.0:
+                raise ValueError("NMAS mass must be zero or positive (NODE {0})".format(nid))
+
+            nmass.append(NMas(nid, mass))
+
         elif key == "ELOD":
 
             eid =   int(items[1])
@@ -570,6 +580,9 @@ def ReadLines(_lns):
         input_warnings
     )
     mdl.wwelems = wwelems
+    for nm in nmass:
+        nm.FindNd(mdl.nodes_by_id)
+    mdl.nmass = nmass
 
     return mdl
 
@@ -799,6 +812,16 @@ def RegisterInputData(_mdl: Mdl):
     for l in lds:
         lns += l.OutputLdInfo()
     lns += "\n"
+
+    ## nodal mass (written only when present, so other outputs stay unchanged)
+    nmass = sorted(_mdl_items(getattr(_mdl, "nmass", None)), key=lambda m: m.nid)
+    if nmass:
+        lns += "# --- NODAL MASS(NMAS) ---\n"
+        lns += "#    NODE ID,       MASS\n"
+        lns += "#                    (t)\n"
+        for nm in nmass:
+            lns += nm.OutputNMasInfo()
+        lns += "\n"
 
     ## element load
     lns += "# --- ELEMENT LOAD(ELOD) ---\n"

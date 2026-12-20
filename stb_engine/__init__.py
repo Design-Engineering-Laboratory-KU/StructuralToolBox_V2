@@ -4,6 +4,8 @@ from stb_engine.run import (
     parse_input,
     solve_model,
     format_results,
+    modal_model,
+    format_modal_results,
     run_from_lines,
     run_from_file,
 )
