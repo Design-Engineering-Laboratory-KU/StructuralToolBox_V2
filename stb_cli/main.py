@@ -377,7 +377,8 @@ def _build_parser():
     p_mod.add_argument(
         "--mass-lc", default="auto",
         help="Load cases whose vertical loads become mass: 'auto' "
-             "(LNME TYPE 1 and 3; default), 'none' (NMAS only) or a list "
+             "(the project file's seismic weight cases, else LNME TYPE 1 "
+             "and 3; default), 'none' (NMAS only) or a list "
              "such as '1,3:0.5' (load case[:factor])",
     )
     p_mod.add_argument(

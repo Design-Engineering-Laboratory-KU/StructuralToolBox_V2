@@ -369,6 +369,47 @@ class TestOutputAndCli(unittest.TestCase):
             txt = fh.read()
         self.assertEqual(sum(1 for l in txt.splitlines() if l.startswith("MODE,")), 2)
 
+    def test_auto_mass_follows_project_file(self):
+        """The sidecar project names the weight cases, as for the seismic loads."""
+        import json
+        import shutil
+
+        out_dir = os.path.join(_STB_ROOT, "tests", "_tmp_out", "modal_project")
+        shutil.rmtree(out_dir, ignore_errors=True)
+        os.makedirs(out_dir)
+        src = os.path.join(_STB_ROOT, "data", "UK_240416.dat")
+        dat = os.path.join(out_dir, "UK_240416.dat")
+        shutil.copy(src, dat)
+
+        def run():
+            with open(dat, encoding="utf-8") as fh:
+                mdl = parse_input(fh.read().splitlines())
+            mdl.filepath = dat
+            res = modal_model(mdl, num_modes=1)
+            top = max(n.z for n in mdl.nds)
+            roof = sum(res.node_mass_kg[n.cid] for n in mdl.nds if n.z > top - 1.5)
+            return res, roof
+
+        # Only LC 1 is labelled (LNME TYPE 3): the self weight in LC 0 is left
+        # out, the roof has no mass, and that is reported.
+        res, roof = run()
+        self.assertEqual(res.mass_load_cases, {1: 1.0})
+        self.assertEqual(roof, 0.0)
+        self.assertTrue(any("Self weight (GLOD) load case 0" in w for w in res.warnings))
+
+        shutil.copy(os.path.splitext(src)[0] + ".project.json",
+                    os.path.splitext(dat)[0] + ".project.json")
+        res, roof = run()
+        self.assertEqual(res.mass_load_cases, {0: 1.0, 1: 1.0})
+        self.assertGreater(roof, 1000.0)
+        self.assertFalse(any("Self weight" in w for w in res.warnings))
+
+        # A broken project file does not stop the analysis.
+        with open(os.path.splitext(dat)[0] + ".project.json", "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        res, roof = run()
+        self.assertEqual(res.mass_load_cases, {1: 1.0})
+
     def test_cli_exit_codes(self):
         from stb_cli.main import main
 
@@ -395,6 +436,8 @@ class TestOutputAndCli(unittest.TestCase):
         self.assertEqual(len(data["modes"]), 3)
         self.assertEqual(len(data["shapes"]), 3)
         self.assertEqual(len(data["shapes"][0]), len(data["nodes"]))
+        # [node index, node index, element id]: the main view filters by id
+        self.assertEqual(len(data["elements"][0]), 3)
         self.assertEqual(data["directions"], ["X", "Y"])
         self.assertGreater(data["modes"][0]["period_s"], data["modes"][2]["period_s"])
         with self.assertRaises(ValueError):

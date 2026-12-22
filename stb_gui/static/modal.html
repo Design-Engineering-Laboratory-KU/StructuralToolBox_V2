@@ -31,32 +31,32 @@
     </div>
   </header>
 
+  <div class="modal-view-bar">
+    <span id="mdModeLabel" class="modal-mode-label"></span>
+    <label>倍率 <input type="range" id="mdScale" min="0" max="100" value="40"></label>
+    <label><input type="checkbox" id="mdAnimate" checked> アニメーション</label>
+    <label>速さ
+      <select id="mdSpeed" title="実時間は、その次数の固有周期どおりの速さで揺らします">
+        <option value="1" selected>実時間</option>
+        <option value="0.5">1/2 倍速</option>
+        <option value="0.2">1/5 倍速</option>
+        <option value="0.1">1/10 倍速</option>
+        <option value="0.05">1/20 倍速</option>
+        <option value="0">一定（2 秒で 1 往復）</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="mdShowMass" checked> 質量点</label>
+  </div>
+
   <main class="modal-main">
-    <section class="modal-side">
-      <p id="mdStatus" class="modal-status">読み込み中…</p>
-      <div id="mdWarnings"></div>
-      <div id="mdSummary" class="modal-summary"></div>
-      <div id="mdTable"></div>
-    </section>
-    <section class="modal-view">
-      <div class="modal-view-bar">
-        <span id="mdModeLabel" class="modal-mode-label"></span>
-        <label>倍率 <input type="range" id="mdScale" min="0" max="100" value="40"></label>
-        <label><input type="checkbox" id="mdAnimate" checked> アニメーション</label>
-        <label><input type="checkbox" id="mdShowMass" checked> 質量点</label>
-      </div>
-      <div id="mdCanvasHost" class="modal-canvas-host"></div>
-    </section>
+    <p id="mdStatus" class="modal-status">読み込み中…</p>
+    <p id="mdSpeedNote" class="modal-hint" hidden></p>
+    <p id="mdHint" class="modal-hint">モード形はメイン画面に表示されます。表の行をクリックすると次数が切り替わります。</p>
+    <div id="mdWarnings"></div>
+    <div id="mdSummary" class="modal-summary"></div>
+    <div id="mdTable"></div>
   </main>
 
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "/static/vendor/three/three.module.js",
-      "three/addons/": "/static/vendor/three/addons/"
-    }
-  }
-  </script>
   <script type="module" src="/static/modal.js"></script>
 </body>
 </html>

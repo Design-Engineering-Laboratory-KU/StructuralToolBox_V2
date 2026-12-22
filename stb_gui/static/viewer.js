@@ -404,6 +404,24 @@ let modelGroup, labelGroup, forceGroup, forceLabelGroup, axesGroup, selectionGro
 let practiceCenterGroup;
 let colocatedGroup;
 let windGroup, windLabelGroup;
+let modalGroup;
+// Mode shape handed over by the eigenvalue window; see showModalOverlay().
+const modalOverlay = {
+  data: null,       // { nodes: [[id, x, y, z, mass_t]], elements: [[i0, i1, id]], shapes, modes }
+  path: "",
+  mode: 0,
+  scale: 40,        // slider value, 0..100
+  animate: true,
+  speed: 1,         // 1 = real time, 0.1 = ten times slower, 0 = fixed 2 s cycle
+  showMass: true,
+  lines: null,
+  lineBase: null,
+  lineDisp: null,
+  points: null,
+  pointBase: null,
+  pointDisp: null,
+  lastAmp: null,
+};
 let uiTheme = "dark";
 let currentModel = null;
 let selectionModeActive = false;
@@ -695,7 +713,7 @@ function getSceneDisplayState() {
   const lc = el.lcSelect.value;
   const defFac = parseFloat(el.defFactor.value) || 0;
   const complete = currentModel && analysisComplete(currentModel);
-  const deformed = !!(el.chkDeformed && el.chkDeformed.checked && complete);
+  const deformed = !!(el.chkDeformed && el.chkDeformed.checked && complete) && !modalOverlay.data;
   return { lc, defFac, deformed };
 }
 
@@ -3601,7 +3619,9 @@ function updateViewerInfoOverlay(model) {
   const supports = model.supports ? model.supports.length : 0;
 
   const displayLines = [];
-  if (el.chkDeformed.checked) displayLines.push("deformed shape " + dispLabel + " x" + defFac.toFixed(1));
+  const modeLabel = modalOverlayLabel();
+  if (modeLabel) displayLines.push(modeLabel);
+  else if (el.chkDeformed.checked) displayLines.push("deformed shape " + dispLabel + " x" + defFac.toFixed(1));
   if (el.chkDispContour && el.chkDispContour.checked) displayLines.push("disp contour " + dispLabel);
   if (el.chkLoads.checked) {
     displayLines.push("input loads (" + loadTypeFilterValue() + ")");
@@ -3876,6 +3896,8 @@ function initThree() {
   scene.add(forceLabelGroup);
   windGroup = new THREE.Group();
   scene.add(windGroup);
+  modalGroup = new THREE.Group();
+  scene.add(modalGroup);
   windLabelGroup = new THREE.Group();
   scene.add(windLabelGroup);
   practiceCenterGroup = new THREE.Group();
@@ -3958,6 +3980,7 @@ function animate() {
     || w !== _lastRenderW || h !== _lastRenderH
     || !_lastCamWorld.equals(camera.matrixWorld)
     || !_lastCamProj.equals(camera.projectionMatrix);
+  if (tickModalOverlay(performance.now())) _renderRequested = true;
   if (!cameraChanged && !_renderRequested) return;
   _renderRequested = false;
   _lastRenderCamera = camera;
@@ -5000,6 +5023,7 @@ function buildModelScene(model) {
   beginWideLineBatch();
   try {
     buildModelSceneInner(model);
+    rebuildModalOverlay();
   } finally {
     endWideLineBatch();
     requestRender();
@@ -5021,7 +5045,8 @@ function buildModelSceneInner(model) {
   const defFac = parseFloat(el.defFactor.value) || 0;
   const dispComponent = currentDispComponent();
   const complete = analysisComplete(model);
-  const deformed = el.chkDeformed.checked && complete;
+  const modeShapeShown = !!modalOverlay.data;
+  const deformed = el.chkDeformed.checked && complete && !modeShapeShown;
   const showDispContour = el.chkDispContour && el.chkDispContour.checked && complete;
   const showSupports = !el.chkSupports || el.chkSupports.checked;
   const showEJnt = !!(el.chkEJnt && el.chkEJnt.checked);
@@ -5175,7 +5200,7 @@ function buildModelSceneInner(model) {
         modelGroup,
         2,
         elementLineWidthPx(),
-        (deformed || showDispContour) ? ALPHA.elementGhost : ALPHA.opaque
+        (deformed || showDispContour || modeShapeShown) ? ALPHA.elementGhost : ALPHA.opaque
       );
     }
 
@@ -10391,6 +10416,182 @@ function prefetchLoadsVerifyView(path) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Mode shape overlay. The eigenvalue window (modal.html) holds the settings and
+// the table; it hands the result to this window through window.__stbModalOverlay
+// and the selected mode shape is drawn here, over the ghosted model.
+
+function disposeModalOverlayObjects() {
+  if (modalOverlay.lines) wideLineMaterials.delete(modalOverlay.lines.material);
+  if (modalGroup) clearGroup(modalGroup);
+  modalOverlay.lines = null;
+  modalOverlay.points = null;
+  modalOverlay.lastAmp = null;
+}
+
+function rebuildModalOverlay() {
+  disposeModalOverlayObjects();
+  const o = modalOverlay;
+  if (!o.data || !currentModel || !modalGroup) return;
+  const shape = o.data.shapes[o.mode];
+  if (!shape) return;
+  const nodes = o.data.nodes;
+
+  const base = [];
+  const disp = [];
+  for (const e of o.data.elements) {
+    if (!isMemberElementVisible(e[2])) continue;
+    for (let c = 0; c < 2; c++) {
+      const n = nodes[e[c]];
+      const d = shape[e[c]];
+      base.push(n[1], n[2], n[3]);
+      disp.push(d[0], d[1], d[2]);
+    }
+  }
+  if (base.length >= 6) {
+    o.lineBase = new Float32Array(base);
+    o.lineDisp = new Float32Array(disp);
+    o.lines = createWideLineSegments(
+      base, COLORS.deform, modalGroup, 30, elementLineWidthPx(), ALPHA.opaque, "overlay"
+    );
+  }
+
+  const pBase = [];
+  const pDisp = [];
+  if (o.showMass) {
+    nodes.forEach((n, i) => {
+      if (!(n[4] > 0) || !isNodeVisible(n[0])) return;
+      pBase.push(n[1], n[2], n[3]);
+      pDisp.push(shape[i][0], shape[i][1], shape[i][2]);
+    });
+  }
+  if (pBase.length > 0) {
+    o.pointBase = new Float32Array(pBase);
+    o.pointDisp = new Float32Array(pDisp);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pBase), 3));
+    o.points = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({
+        color: 0xe0a040, size: 7, sizeAttenuation: false, depthTest: false, transparent: true,
+      })
+    );
+    o.points.frustumCulled = false;
+    o.points.renderOrder = 31;
+    modalGroup.add(o.points);
+  }
+  tickModalOverlay(performance.now());
+}
+
+// Moves the overlay to the current phase. Returns true when a frame is needed.
+function tickModalOverlay(timeMs) {
+  const o = modalOverlay;
+  if (!o.data || (!o.lines && !o.points) || !currentModel) return false;
+  // Shapes are scaled to a largest translation of 1. One cycle takes the
+  // mode's natural period divided by the playback speed, or two seconds when
+  // the speed is 0 (same pace for every mode).
+  const mode = o.data.modes[o.mode];
+  const period = mode && o.speed > 0 && mode.period_s > 0 ? mode.period_s / o.speed : 2;
+  const phase = o.animate ? Math.sin((timeMs / 1000) * (2 * Math.PI / period)) : 1;
+  const amp = (o.scale / 100) * 0.25 * modelSpan(currentModel) * phase;
+  if (amp === o.lastAmp) return false;
+  o.lastAmp = amp;
+  if (o.lines) {
+    const buf = o.lines.geometry.attributes.instanceStart.data;
+    const arr = buf.array;
+    const base = o.lineBase;
+    const disp = o.lineDisp;
+    for (let i = 0; i < base.length; i++) arr[i] = base[i] + disp[i] * amp;
+    buf.needsUpdate = true;
+  }
+  if (o.points) {
+    const attr = o.points.geometry.attributes.position;
+    const arr = attr.array;
+    const base = o.pointBase;
+    const disp = o.pointDisp;
+    for (let i = 0; i < base.length; i++) arr[i] = base[i] + disp[i] * amp;
+    attr.needsUpdate = true;
+  }
+  return true;
+}
+
+function modalOverlayLabel() {
+  const o = modalOverlay;
+  if (!o.data) return "";
+  const m = o.data.modes[o.mode];
+  if (!m) return "";
+  return "mode shape " + m.mode + ": T = " + m.period_s.toFixed(4) + " s ("
+    + m.frequency_hz.toFixed(3) + " Hz)";
+}
+
+function applyModalOverlayOptions(opts) {
+  const o = modalOverlay;
+  if (!opts) return;
+  if (opts.mode != null) o.mode = Math.max(0, Math.floor(Number(opts.mode)) || 0);
+  if (opts.scale != null) o.scale = Math.min(100, Math.max(0, Number(opts.scale) || 0));
+  if (opts.animate != null) o.animate = !!opts.animate;
+  if (opts.speed != null) o.speed = Math.max(0, Number(opts.speed) || 0);
+  if (opts.showMass != null) o.showMass = !!opts.showMass;
+}
+
+function showModalOverlay(path, data, opts) {
+  // Copy: the data comes from the eigenvalue window, which may close.
+  modalOverlay.data = JSON.parse(JSON.stringify({
+    nodes: data.nodes, elements: data.elements, shapes: data.shapes, modes: data.modes,
+  }));
+  modalOverlay.path = String(path || "");
+  applyModalOverlayOptions(opts);
+  if (modalOverlay.mode >= modalOverlay.data.shapes.length) modalOverlay.mode = 0;
+  rebuildScene();
+}
+
+function setModalOverlayOptions(opts) {
+  if (!modalOverlay.data) return;
+  const before = modalOverlay.mode + "|" + modalOverlay.showMass;
+  applyModalOverlayOptions(opts);
+  if (modalOverlay.mode >= modalOverlay.data.shapes.length) modalOverlay.mode = 0;
+  if (before !== modalOverlay.mode + "|" + modalOverlay.showMass) {
+    rebuildModalOverlay();
+    if (currentModel) updateViewerInfoOverlay(currentModel);
+  }
+  modalOverlay.lastAmp = null;
+  requestRender();
+}
+
+function clearModalOverlay() {
+  if (!modalOverlay.data) return;
+  modalOverlay.data = null;
+  modalOverlay.path = "";
+  disposeModalOverlayObjects();
+  rebuildScene();
+}
+
+// A model was (re)loaded in this window: a shape of another model, or of the
+// file as it was before an edit, must not stay on screen.
+function syncModalOverlayAfterLoad(path, solved) {
+  const samePath = modalOverlay.data && modalOverlay.path === path;
+  if (samePath && solved) return;  // solving does not change the model
+  if (modalOverlay.data) {
+    modalOverlay.data = null;
+    modalOverlay.path = "";
+    disposeModalOverlayObjects();
+  }
+  const w = getLivingChildWindow("modal");
+  try {
+    if (w && typeof w.__stbModalModelChanged === "function") w.__stbModalModelChanged(path);
+  } catch (_) {
+    /* window is navigating or closed */
+  }
+}
+
+window.__stbModalOverlay = {
+  show: showModalOverlay,
+  set: setModalOverlayOptions,
+  clear: clearModalOverlay,
+  // Current display state (mode index, speed, displacement amplitude in m).
+  state: () => ({ mode: modalOverlay.mode, speed: modalOverlay.speed, amplitude: modalOverlay.lastAmp }),
+};
+
 function openModalWindow() {
   const path = getCurrentModelPath();
   if (!path) {
@@ -10410,7 +10611,7 @@ function openModalWindow() {
   const w = openNamedChildUrl(
     "modal",
     url,
-    "width=1280,height=820,scrollbars=yes,resizable=yes"
+    "width=660,height=620,scrollbars=yes,resizable=yes"
   );
   if (!w) {
     setStatus("Popup blocked — allow popups for this site");
@@ -11032,6 +11233,7 @@ async function loadSelectedModel(solve, options) {
     if (solve) {
       currentResultsText = currentModel.results_text || null;
     }
+    syncModalOverlayAfterLoad(path, !!solve);
     enrichModelReactions(currentModel);
     fillLcSelect(currentModel);
     const complete = analysisComplete(currentModel);

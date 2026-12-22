@@ -1,8 +1,5 @@
-import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-
 const params = new URLSearchParams(window.location.search);
-const modelPath = params.get("path") || "";
+let modelPath = params.get("path") || "";
 
 const el = {
   path: document.getElementById("mdPath"),
@@ -20,20 +17,13 @@ const el = {
   scale: document.getElementById("mdScale"),
   animate: document.getElementById("mdAnimate"),
   showMass: document.getElementById("mdShowMass"),
-  host: document.getElementById("mdCanvasHost"),
-};
-
-const COLORS = {
-  background: 0x1a1a22,
-  ghost: 0x5a5a6c,
-  shape: 0x4e8ac6,
-  mass: 0xe0a040,
-  support: 0x6fbf73,
+  hint: document.getElementById("mdHint"),
+  speed: document.getElementById("mdSpeed"),
+  speedNote: document.getElementById("mdSpeedNote"),
 };
 
 let view = null;       // last /api/modal response
 let activeMode = 0;
-let span = 1;          // model size, for the display scale
 
 function guiApiOrigin() {
   if (window.__stbGuiOrigin && window.__stbGuiOrigin !== "null") {
@@ -70,155 +60,78 @@ function setStatus(text, isError) {
   el.status.hidden = !text;
 }
 
-// ---------------------------------------------------------------- 3D view
+// ---------------------------------------------------------------- main view
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(window.devicePixelRatio || 1);
-renderer.setClearColor(COLORS.background);
-el.host.appendChild(renderer.domElement);
-
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 10000);
-camera.up.set(0, 0, 1);  // the model is Z-up
-const controls = new OrbitControls(camera, renderer.domElement);
-
-let ghostLines = null;
-let shapeLines = null;
-let massPoints = null;
-let supportPoints = null;
-
-function resize() {
-  const w = el.host.clientWidth || 1;
-  const h = el.host.clientHeight || 1;
-  renderer.setSize(w, h);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+// The mode shape is drawn in the main window (viewer.js, __stbModalOverlay);
+// this window only holds the settings and the table.
+function mainOverlay() {
+  try {
+    const o = window.opener;
+    if (o && !o.closed && o.__stbModalOverlay) return o.__stbModalOverlay;
+  } catch (_) {
+    /* cross-origin */
+  }
+  return null;
 }
 
-function disposeObject(obj) {
-  if (!obj) return;
-  scene.remove(obj);
-  obj.geometry.dispose();
-  obj.material.dispose();
+function displayOptions() {
+  return {
+    mode: activeMode,
+    scale: Number(el.scale.value),
+    animate: el.animate.checked,
+    speed: Number(el.speed.value),
+    showMass: el.showMass.checked,
+  };
 }
 
-function segmentPositions(nodes, elements) {
-  const pos = new Float32Array(elements.length * 6);
-  elements.forEach((e, k) => {
-    for (let c = 0; c < 2; c++) {
-      const n = nodes[e[c]];
-      pos[k * 6 + c * 3] = n[1];
-      pos[k * 6 + c * 3 + 1] = n[2];
-      pos[k * 6 + c * 3 + 2] = n[3];
-    }
-  });
-  return pos;
-}
-
-function pointCloud(nodes, indices, color, size) {
-  const pos = new Float32Array(indices.length * 3);
-  indices.forEach((i, k) => {
-    pos[k * 3] = nodes[i][1];
-    pos[k * 3 + 1] = nodes[i][2];
-    pos[k * 3 + 2] = nodes[i][3];
-  });
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  return new THREE.Points(
-    geo,
-    new THREE.PointsMaterial({ color: color, size: size, sizeAttenuation: false })
-  );
-}
-
-function buildScene(resetCamera) {
-  [ghostLines, shapeLines, massPoints, supportPoints].forEach(disposeObject);
-  ghostLines = shapeLines = massPoints = supportPoints = null;
-  if (!view) return;
-
-  const nodes = view.nodes;
-  const box = new THREE.Box3();
-  nodes.forEach((n) => box.expandByPoint(new THREE.Vector3(n[1], n[2], n[3])));
-  const size = box.getSize(new THREE.Vector3());
-  span = Math.max(size.x, size.y, size.z, 1e-6);
-
-  const base = segmentPositions(nodes, view.elements);
-  const ghostGeo = new THREE.BufferGeometry();
-  ghostGeo.setAttribute("position", new THREE.BufferAttribute(base, 3));
-  ghostLines = new THREE.LineSegments(
-    ghostGeo,
-    new THREE.LineBasicMaterial({ color: COLORS.ghost, transparent: true, opacity: 0.55 })
-  );
-  scene.add(ghostLines);
-
-  const shapeGeo = new THREE.BufferGeometry();
-  shapeGeo.setAttribute("position", new THREE.BufferAttribute(base.slice(), 3));
-  shapeLines = new THREE.LineSegments(
-    shapeGeo,
-    new THREE.LineBasicMaterial({ color: COLORS.shape })
-  );
-  scene.add(shapeLines);
-
-  const massIdx = [];
-  nodes.forEach((n, i) => { if (n[4] > 0) massIdx.push(i); });
-  massPoints = pointCloud(nodes, massIdx, COLORS.mass, 6);
-  massPoints.userData.indices = massIdx;
-  scene.add(massPoints);
-
-  supportPoints = pointCloud(nodes, view.supports, COLORS.support, 7);
-  scene.add(supportPoints);
-
-  if (resetCamera) {
-    const center = box.getCenter(new THREE.Vector3());
-    controls.target.copy(center);
-    camera.position.copy(center).add(new THREE.Vector3(-1.1, -1.6, 0.9).multiplyScalar(span * 1.3));
-    camera.near = span / 1000;
-    camera.far = span * 100;
-    camera.updateProjectionMatrix();
-    controls.update();
+function callMain(fn) {
+  const overlay = mainOverlay();
+  el.hint.textContent = overlay
+    ? "モード形はメイン画面に表示されます。表の行をクリックすると次数が切り替わります。"
+    : "メイン画面が見つからないため、モード形は表示できません（表は使えます）。";
+  if (!overlay) return;
+  try {
+    fn(overlay);
+  } catch (ex) {
+    console.error(ex);
   }
 }
 
-// Mode shapes are scaled to a largest translation of 1, so this is the
-// largest displacement drawn, as a fraction of the model size.
-function displayAmplitude() {
-  return (Number(el.scale.value) / 100) * 0.25 * span;
-}
-
-function updateShape(phase) {
-  if (!view || !shapeLines || !view.shapes.length) return;
-  const shape = view.shapes[activeMode];
-  const nodes = view.nodes;
-  const amp = displayAmplitude() * phase;
-
-  const pos = shapeLines.geometry.attributes.position;
-  view.elements.forEach((e, k) => {
-    for (let c = 0; c < 2; c++) {
-      const n = nodes[e[c]];
-      const d = shape[e[c]];
-      pos.setXYZ(k * 2 + c, n[1] + d[0] * amp, n[2] + d[1] * amp, n[3] + d[2] * amp);
+// A cycle shorter than about ten screen frames cannot be drawn smoothly: the
+// motion looks jerky or seems to stand still. Say so instead of slowing down
+// behind the user's back.
+function updateSpeedNote() {
+  const m = view && view.modes[activeMode];
+  const speed = Number(el.speed.value);
+  let text = "";
+  if (m && el.animate.checked && speed > 0) {
+    const cycle = m.period_s / speed;
+    if (cycle < 0.17) {
+      text = "この次数は 1 往復が " + cycle.toFixed(3) +
+        " 秒と短く、画面では滑らかに描けません。「速さ」を遅くしてください。";
     }
-  });
-  pos.needsUpdate = true;
-
-  if (massPoints) {
-    massPoints.visible = el.showMass.checked;
-    const mp = massPoints.geometry.attributes.position;
-    massPoints.userData.indices.forEach((i, k) => {
-      const n = nodes[i];
-      const d = shape[i];
-      mp.setXYZ(k, n[1] + d[0] * amp, n[2] + d[1] * amp, n[3] + d[2] * amp);
-    });
-    mp.needsUpdate = true;
   }
+  el.speedNote.textContent = text;
+  el.speedNote.hidden = !text;
 }
 
-function frame(timeMs) {
-  // One cycle every two seconds regardless of the mode's real period.
-  const phase = el.animate.checked ? Math.sin((timeMs / 1000) * Math.PI) : 1;
-  updateShape(phase);
-  controls.update();
-  renderer.render(scene, camera);
-  window.requestAnimationFrame(frame);
+function showInMain() {
+  callMain((overlay) => overlay.show(modelPath, view, displayOptions()));
+}
+
+function updateMain() {
+  callMain((overlay) => overlay.set(displayOptions()));
+  updateSpeedNote();
+}
+
+function clearMain() {
+  const overlay = mainOverlay();
+  if (!overlay) return;
+  try {
+    overlay.clear();
+  } catch (_) {
+    /* main window is closing */
+  }
 }
 
 // ---------------------------------------------------------------- tables
@@ -283,6 +196,7 @@ function selectMode(idx) {
   const m = view.modes[idx];
   el.modeLabel.textContent =
     m.mode + " 次: T = " + fmt(m.period_s, 4) + " s（" + fmt(m.frequency_hz, 3) + " Hz）";
+  updateMain();
 }
 
 el.table.addEventListener("click", (ev) => {
@@ -297,7 +211,7 @@ function massLcParam() {
   return el.massSource.value;
 }
 
-async function run(resetCamera) {
+async function run() {
   if (!modelPath) {
     setStatus("モデルが指定されていません。", true);
     return;
@@ -329,7 +243,7 @@ async function run(resetCamera) {
     el.table.innerHTML = "";
     el.modeLabel.textContent = "";
     el.btnSave.disabled = true;
-    buildScene(false);
+    clearMain();
     setStatus("エラー: " + ex.message, true);
     el.btnRun.disabled = false;
     return;
@@ -342,7 +256,7 @@ async function run(resetCamera) {
   renderWarnings();
   renderSummary();
   renderTable();
-  buildScene(resetCamera);
+  showInMain();
   selectMode(activeMode);
 }
 
@@ -362,14 +276,25 @@ function saveText() {
 el.massSource.addEventListener("change", () => {
   el.massLc.hidden = el.massSource.value !== "custom";
 });
-el.btnRun.addEventListener("click", () => run(false));
+el.btnRun.addEventListener("click", () => run());
 el.btnSave.addEventListener("click", saveText);
-el.modes.addEventListener("keydown", (ev) => { if (ev.key === "Enter") run(false); });
-el.massLc.addEventListener("keydown", (ev) => { if (ev.key === "Enter") run(false); });
-window.addEventListener("resize", resize);
-new ResizeObserver(resize).observe(el.host);
+el.modes.addEventListener("keydown", (ev) => { if (ev.key === "Enter") run(); });
+el.massLc.addEventListener("keydown", (ev) => { if (ev.key === "Enter") run(); });
+el.scale.addEventListener("input", updateMain);
+el.animate.addEventListener("change", updateMain);
+el.speed.addEventListener("change", updateMain);
+el.showMass.addEventListener("change", updateMain);
+// Closing this window takes the mode shape off the main view.
+window.addEventListener("pagehide", clearMain);
+
+// Called by the main window when it loads another model or reloads this one.
+window.__stbModalModelChanged = (path) => {
+  if (!path) return;
+  if (path !== modelPath) activeMode = 0;
+  modelPath = path;
+  el.path.textContent = modelPath;
+  run();
+};
 
 el.path.textContent = modelPath;
-resize();
-window.requestAnimationFrame(frame);
-run(true);
+run();

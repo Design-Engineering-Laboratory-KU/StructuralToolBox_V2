@@ -52,18 +52,55 @@ def solve_model(mdl, stability="error"):
     return mdl
 
 
+def _project_seismic_settings(mdl):
+    """Seismic settings of the project file next to the model, or None."""
+
+    path = getattr(mdl, "filepath", None)
+    if not path:
+        return None
+    try:
+        from stb_project.schema import load_project_for_dat
+
+        project = load_project_for_dat(path)
+        return project.load_conditions.seismic if project is not None else None
+    except Exception:
+        # A broken sidecar must not stop the analysis of the .dat itself.
+        return None
+
+
 def resolve_mass_load_cases(mdl):
     """Load cases whose vertical loads define the mass, as ({lc: factor}, notes).
 
-    These are the seismic-weight cases: LNME TYPE 1 (DL) and TYPE 3 (LL(E)),
-    with the same fallbacks as the seismic load calculation.
+    These are the seismic-weight cases, resolved as the seismic load
+    calculation does: the weight load cases named in the project file next to
+    the model if there is one, else LNME TYPE 1 (DL) and TYPE 3 (LL(E)), else
+    the same fallbacks.
     """
 
     from stb_loads.load_cases import resolve_seismic_weight_load_case_factors
 
-    factors, notes = resolve_seismic_weight_load_case_factors(mdl)
+    factors, notes = resolve_seismic_weight_load_case_factors(
+        mdl, _project_seismic_settings(mdl)
+    )
     known = set(mdl.lcs or [])
-    return {lc: f for lc, f in factors.items() if lc in known}, list(notes)
+    factors = {lc: f for lc, f in factors.items() if lc in known}
+    notes = list(notes)
+
+    # Self weight left out of the mass is almost always a load case that was
+    # not labelled as dead load, so say so rather than silently drop it.
+    missing = sorted({
+        g.lc for g in getattr(mdl, "glds", [])
+        if not getattr(g, "combi", False) and g.lc not in factors
+    })
+    if factors and missing:
+        notes.append(
+            "Self weight (GLOD) load case {0} is not among the mass load cases {1}; "
+            "label it LNME TYPE 1 or name the cases with --mass-lc.".format(
+                ", ".join(str(lc) for lc in missing),
+                ", ".join(str(lc) for lc in sorted(factors)),
+            )
+        )
+    return factors, notes
 
 
 def modal_model(mdl, num_modes=6, mass_load_cases="auto", vertical=False):

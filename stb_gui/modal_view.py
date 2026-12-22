@@ -88,7 +88,7 @@ def build_modal_view(path, modes=6, mass_lc="auto", vertical=False):
             [n.id, float(n.x), float(n.y), float(n.z), float(res.node_mass_kg[n.cid]) * 1e-3]
             for n in nodes
         ],
-        "elements": [[index[e.n0.id], index[e.n1.id]] for e in mdl.elms],
+        "elements": [[index[e.n0.id], index[e.n1.id], e.id] for e in mdl.elms],
         "supports": supports,
         "shapes": [
             [[round(float(v), 6) for v in res.shapes[i, k, 0:3]] for k in range(len(nodes))]

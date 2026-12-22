@@ -619,14 +619,18 @@ the sum of:
 1. **Load cases.** The downward nodal loads of the chosen load cases, divided
    by g = 9.80665 m/s². All load kinds count (`PLOD`, `ELOD`, `EPLD`, `ALOD`,
    `GLOD` self-weight); member loads go to the member's end nodes. By default
-   these are the seismic-weight cases, `LNME` TYPE 1 (DL) and TYPE 3 (LL(E)).
-   Upward loads are taken as zero mass, with a warning.
+   these are the seismic-weight cases, chosen as the seismic load calculation
+   chooses them: the `load_conditions.seismic.weight_load_cases` of the
+   project file next to the model (`model.project.json`) if it names any,
+   else `LNME` TYPE 1 (DL) and TYPE 3 (LL(E)). A warning is given when the
+   self-weight (`GLOD`) load case is not among them, which happens when it has
+   no `LNME` TYPE 1 label. Upward loads are taken as zero mass, with a warning.
 2. **`NMAS` records.**
 
 | Option | Effect |
 |--------|--------|
 | `-n`, `--modes N` | Number of modes (default 6) |
-| `--mass-lc auto` | Mass from `LNME` TYPE 1 and 3 load cases (default) |
+| `--mass-lc auto` | Mass from the seismic-weight load cases: the project file's, else `LNME` TYPE 1 and 3 (default) |
 | `--mass-lc none` | `NMAS` masses only |
 | `--mass-lc 1,3:0.5` | Named load cases, each with an optional factor |
 | `--vertical` | Put the mass on Z too (default: X and Y only, for the horizontal periods of a building) |
