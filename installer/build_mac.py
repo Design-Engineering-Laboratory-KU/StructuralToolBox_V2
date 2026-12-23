@@ -188,6 +188,9 @@ def copy_source(payload: Path) -> None:
     for item in ROOT.iterdir():
         if item.name in SKIP_DIR_NAMES or item.name in SKIP_FILE_NAMES:
             continue
+        # Screen captures dropped in the top folder are not part of the product.
+        if item.is_file() and item.name.startswith(("Screenshot ", "スクリーンショット ")):
+            continue
         dest = payload / item.name
         if item.is_dir():
             shutil.copytree(item, dest, ignore=ignore_payload)

@@ -30,7 +30,10 @@ def _wave_path(dat_full, fname):
     full = os.path.realpath(fname if os.path.isabs(fname) else os.path.join(base, fname))
     root = os.path.realpath(project_root())
     allowed = [root, os.path.realpath(base)]
-    if not any(full == a or full.startswith(a + os.sep) for a in allowed):
+    # normcase: Windows paths compare without regard to case.
+    here = os.path.normcase(full)
+    allowed = [os.path.normcase(a) for a in allowed]
+    if not any(here == a or here.startswith(a.rstrip(os.sep) + os.sep) for a in allowed):
         raise ValueError("Ground motion file must be inside the project: " + fname)
     if not os.path.isfile(full):
         raise ValueError("Ground motion file not found: " + fname)

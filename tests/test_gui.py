@@ -543,8 +543,15 @@ class TestGuiApi(unittest.TestCase):
         self.assertIn("btnSave", r.text)
         self.assertIn("btnClose", r.text)
         self.assertIn("btnToggleSelect", r.text)
-        self.assertIn("btnViewProjection", r.text)
-        self.assertIn("viewPreset", r.text)
+        # File and View commands are in the menu bar, not on the toolbar.
+        toolbar = r.text.split('<div id="toolbar">', 1)[1].split('<div id="viewport">', 1)[0]
+        menubar = r.text.split('<div id="menubar"', 1)[1].split('<div id="toolbar">', 1)[0]
+        for name in ("btnNew", "btnOpen", "btnSave", "btnClose", "btnToggleAxes",
+                     "viewPerspective", "viewParallel", "viewFront", "viewTop"):
+            self.assertIn('id="' + name + '"', menubar)
+            self.assertNotIn('id="' + name + '"', toolbar)
+        self.assertNotIn("btnViewProjection", r.text)
+        self.assertNotIn("viewPreset", r.text)
         self.assertIn("selectionPanel", r.text)
         self.assertIn("selectionMarquee", r.text)
         self.assertIn("elemContextMenu", r.text)

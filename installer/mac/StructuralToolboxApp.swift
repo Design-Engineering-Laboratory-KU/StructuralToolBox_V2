@@ -8,7 +8,8 @@ import Cocoa
 import WebKit
 
 let guiHost = "127.0.0.1"
-let guiPort: UInt16 = 8765
+// `stb gui` opens this app on its own server by naming the port (stb_gui/browser.py).
+let guiPort: UInt16 = UInt16(ProcessInfo.processInfo.environment["STB_GUI_PORT"] ?? "") ?? 8765
 let guiURL = URL(string: "http://\(guiHost):\(guiPort)/")!
 
 func installFolder() -> URL {
@@ -47,10 +48,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     // MARK: start
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Windows are not tabbed; without this macOS adds tab commands to a menu named View.
+        NSWindow.allowsAutomaticWindowTabbing = false
         buildMenu()
         if portIsOpen() {
             // A server is already running (for example the debug launcher): just show it.
             openMainWindow()
+            return
+        }
+        if ProcessInfo.processInfo.environment["STB_GUI_PORT"] != nil {
+            // Opened by `stb gui`, which runs the server: wait for it, never start another.
+            waitForServer(attempt: 0)
             return
         }
         guard startServer() else { return }
@@ -151,10 +159,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func makeConfiguration() -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         // WebKit has no window.print(); hand it to the app.
+        // The File commands are in the macOS menu bar (buildMenu), so the page
+        // hides its own menu bar when it sees this mark.
         let script = "window.print = function () { window.webkit.messageHandlers.stbPrint.postMessage(null); };"
+            + "(function () { function mark() { document.documentElement.setAttribute('data-native-menu', '1'); }"
+            + " if (document.documentElement) mark(); else document.addEventListener('readystatechange', mark, { once: true }); })();"
         configuration.userContentController.addUserScript(
             WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         configuration.userContentController.add(self, name: "stbPrint")
+        configuration.userContentController.add(self, name: "stbMenuState")
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         return configuration
     }
@@ -283,6 +296,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "stbMenuState" {
+            // Only the main page has the 3D view the View menu acts on.
+            if message.webView?.window === mainWindow, let state = message.body as? [String: Any] {
+                if let language = state["lang"] as? String { setMenuLanguage(language) }
+                updateViewMenu(state)
+            }
+            return
+        }
         guard message.name == "stbPrint", let view = message.webView, let window = view.window else { return }
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
         info.horizontalPagination = .fit
@@ -394,44 +415,140 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         handOver(to: "Uninstall.command")
     }
 
-    // MARK: menu
+    // MARK: File menu
+
+    /// Press the page's own button, so the menu does exactly what the page would.
+    func pressPageButton(_ id: String, in window: NSWindow?) {
+        guard let view = window?.contentView as? WKWebView else { return }
+        view.evaluateJavaScript(
+            "(function(){var b=document.getElementById('\(id)'); if(b && !b.disabled) b.click();})();",
+            completionHandler: nil)
+    }
+
+    @objc func fileNew(_ sender: Any?) { pressPageButton("btnNew", in: mainWindow) }
+    @objc func fileOpen(_ sender: Any?) { pressPageButton("btnOpen", in: mainWindow) }
+    @objc func fileClose(_ sender: Any?) { pressPageButton("btnClose", in: mainWindow) }
+
+    /// Save goes to the window in front: the editor windows (input file,
+    /// project) have a Save of their own under the same id.
+    @objc func fileSave(_ sender: Any?) { pressPageButton("btnSave", in: NSApp.keyWindow ?? mainWindow) }
+
+    // MARK: View menu
+
+    /// Page button id -> menu item, for the ticks.
+    var viewItems: [String: NSMenuItem] = [:]
+
+    @objc func viewCommand(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        pressPageButton(id, in: mainWindow)
+    }
+
+    /// The page reports what is on (reportViewMenuState in viewer.js).
+    func updateViewMenu(_ state: [String: Any]) {
+        lastViewState = state
+        let axes = state["axes"] as? Bool ?? false
+        let projection = state["projection"] as? String ?? ""
+        let view = state["view"] as? String ?? ""
+        viewItems["btnToggleAxes"]?.state = axes ? .on : .off
+        viewItems["viewPerspective"]?.state = projection == "perspective" ? .on : .off
+        viewItems["viewParallel"]?.state = projection == "parallel" ? .on : .off
+        for name in ["front", "right", "left", "back", "top", "bottom"] {
+            let id = "view" + name.prefix(1).uppercased() + name.dropFirst()
+            viewItems[id]?.state = view == name ? .on : .off
+        }
+    }
+
+    func addViewItem(_ menu: NSMenu, _ title: String, _ id: String) {
+        let item = menu.addItem(withTitle: title, action: #selector(viewCommand(_:)), keyEquivalent: "")
+        item.representedObject = id
+        viewItems[id] = item
+    }
+
+    // MARK: menu language
+
+    /// The menu bar follows the language chosen in the GUI (Options). Until the
+    /// page reports it, the last one used; the first time, the system language.
+    var menuLanguage: String = {
+        if let saved = UserDefaults.standard.string(forKey: "menuLanguage") { return saved }
+        return (Locale.preferredLanguages.first ?? "").hasPrefix("ja") ? "ja" : "en"
+    }()
+    var lastViewState: [String: Any] = [:]
+
+    func t(_ english: String, _ japanese: String) -> String { menuLanguage == "ja" ? japanese : english }
+
+    func setMenuLanguage(_ language: String) {
+        guard language == "ja" || language == "en", language != menuLanguage else { return }
+        menuLanguage = language
+        UserDefaults.standard.set(language, forKey: "menuLanguage")
+        buildMenu()
+        updateViewMenu(lastViewState)
+    }
 
     func buildMenu() {
         let main = NSMenu()
+        viewItems = [:]
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Structural Toolbox を隠す", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: t("Hide Structural Toolbox", "Structural Toolbox を隠す"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
         // The Applications folder holds only this app, so its tools are reached from here.
-        appMenu.addItem(withTitle: "インストール先のフォルダを開く", action: #selector(openInstallFolder(_:)), keyEquivalent: "")
-        appMenu.addItem(withTitle: "ログを表示", action: #selector(openLog(_:)), keyEquivalent: "")
-        appMenu.addItem(withTitle: "debug モードで開き直す（ターミナル）", action: #selector(reopenInDebugMode(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: t("Open Install Folder", "インストール先のフォルダを開く"), action: #selector(openInstallFolder(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: t("Show Log", "ログを表示"), action: #selector(openLog(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: t("Reopen in Debug Mode (Terminal)", "debug モードで開き直す（ターミナル）"), action: #selector(reopenInDebugMode(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "アンインストール…", action: #selector(uninstall(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: t("Uninstall…", "アンインストール…"), action: #selector(uninstall(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Structural Toolbox を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: t("Quit Structural Toolbox", "Structural Toolbox を終了"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
 
+        // The page's File menu, moved here: in a browser the page shows it itself.
+        let fileItem = NSMenuItem()
+        let file = NSMenu(title: t("File", "ファイル"))
+        file.addItem(withTitle: t("New", "新規"), action: #selector(fileNew(_:)), keyEquivalent: "n")
+        file.addItem(withTitle: t("Open…", "開く…"), action: #selector(fileOpen(_:)), keyEquivalent: "o")
+        file.addItem(withTitle: t("Save", "保存"), action: #selector(fileSave(_:)), keyEquivalent: "s")
+        file.addItem(.separator())
+        file.addItem(withTitle: t("Close", "閉じる"), action: #selector(fileClose(_:)), keyEquivalent: "")
+        fileItem.submenu = file
+        main.addItem(fileItem)
+
         // Without an Edit menu, copy and paste shortcuts do nothing in a web view.
         let editItem = NSMenuItem()
-        let edit = NSMenu(title: "編集")
-        edit.addItem(withTitle: "取り消す", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: "やり直す", action: Selector(("redo:")), keyEquivalent: "z")
+        let edit = NSMenu(title: t("Edit", "編集"))
+        edit.addItem(withTitle: t("Undo", "取り消す"), action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: t("Redo", "やり直す"), action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
-        edit.addItem(withTitle: "カット", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "コピー", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "ペースト", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "すべてを選択", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: t("Cut", "カット"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: t("Copy", "コピー"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: t("Paste", "ペースト"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: t("Select All", "すべてを選択"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         main.addItem(editItem)
 
+        // The page's View menu, moved here like File.
+        let viewItem = NSMenuItem()
+        let view = NSMenu(title: t("View", "表示"))
+        addViewItem(view, t("Axes", "座標軸"), "btnToggleAxes")
+        view.addItem(.separator())
+        addViewItem(view, t("Perspective", "透視投影"), "viewPerspective")
+        addViewItem(view, t("Parallel", "平行投影"), "viewParallel")
+        view.addItem(.separator())
+        addViewItem(view, t("Front", "正面"), "viewFront")
+        addViewItem(view, t("Right", "右"), "viewRight")
+        addViewItem(view, t("Left", "左"), "viewLeft")
+        addViewItem(view, t("Back", "背面"), "viewBack")
+        addViewItem(view, t("Top", "上"), "viewTop")
+        addViewItem(view, t("Bottom", "下"), "viewBottom")
+        viewItem.submenu = view
+        main.addItem(viewItem)
+
         let windowItem = NSMenuItem()
-        let window = NSMenu(title: "ウインドウ")
-        window.addItem(withTitle: "しまう", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        window.addItem(withTitle: "閉じる", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let window = NSMenu(title: t("Window", "ウインドウ"))
+        window.addItem(withTitle: t("Minimize", "しまう"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: t("Close Window", "閉じる"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowItem.submenu = window
         main.addItem(windowItem)
         NSApp.windowsMenu = window

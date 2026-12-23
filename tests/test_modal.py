@@ -369,6 +369,15 @@ class TestOutputAndCli(unittest.TestCase):
             txt = fh.read()
         self.assertEqual(sum(1 for l in txt.splitlines() if l.startswith("MODE,")), 2)
 
+    def test_sample_labels_its_dead_load(self):
+        """UK_240416.dat gets its self weight without a project file (Simple edition)."""
+        src = os.path.join(_STB_ROOT, "data", "UK_240416.dat")
+        with open(src, encoding="utf-8") as fh:
+            mdl = parse_input(fh.read().splitlines())
+        res = modal_model(mdl, num_modes=1)
+        self.assertEqual(res.mass_load_cases, {0: 1.0, 1: 1.0})
+        self.assertFalse(any("Self weight" in w for w in res.warnings))
+
     def test_auto_mass_follows_project_file(self):
         """The sidecar project names the weight cases, as for the seismic loads."""
         import json
@@ -379,7 +388,14 @@ class TestOutputAndCli(unittest.TestCase):
         os.makedirs(out_dir)
         src = os.path.join(_STB_ROOT, "data", "UK_240416.dat")
         dat = os.path.join(out_dir, "UK_240416.dat")
-        shutil.copy(src, dat)
+        # The sample labels its dead load (LNME, 0, 1). Take that label away,
+        # to have a model whose weight cases only the project file names.
+        with open(src, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        kept = [l for l in lines if [v.strip() for v in l.split(",")[:3]] != ["LNME", "0", "1"]]
+        self.assertEqual(len(kept), len(lines) - 1)
+        with open(dat, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(kept) + "\n")
 
         def run():
             with open(dat, encoding="utf-8") as fh:

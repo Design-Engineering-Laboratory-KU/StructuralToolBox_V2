@@ -15,14 +15,36 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+  <div id="menubar" role="menubar">
+    <div class="menu">
+      <button type="button" class="menu-title" id="menuFile" aria-haspopup="true" aria-expanded="false">File</button>
+      <div class="menu-list" role="menu" hidden>
+        <button id="btnNew" type="button" class="menu-item" role="menuitem">New</button>
+        <button id="btnOpen" type="button" class="menu-item" role="menuitem">Open</button>
+        <button id="btnSave" type="button" class="menu-item" role="menuitem" title="Save (Ctrl+S)">Save<span class="menu-shortcut" translate="no">Ctrl+S</span></button>
+        <div class="menu-separator"></div>
+        <button id="btnClose" type="button" class="menu-item" role="menuitem">Close</button>
+      </div>
+    </div>
+    <div class="menu">
+      <button type="button" class="menu-title" id="menuView" aria-haspopup="true" aria-expanded="false">View</button>
+      <div class="menu-list" role="menu" hidden>
+        <button id="btnToggleAxes" type="button" class="menu-item menu-check active" role="menuitemcheckbox" title="Show/hide origin XYZ axes">Axes</button>
+        <div class="menu-separator"></div>
+        <button id="viewPerspective" type="button" class="menu-item menu-check" role="menuitemradio" data-projection="perspective">Perspective</button>
+        <button id="viewParallel" type="button" class="menu-item menu-check" role="menuitemradio" data-projection="parallel" title="Parallel (axonometric) view">Parallel</button>
+        <div class="menu-separator"></div>
+        <button id="viewFront" type="button" class="menu-item menu-check" role="menuitemradio" data-view="front">Front</button>
+        <button id="viewRight" type="button" class="menu-item menu-check" role="menuitemradio" data-view="right">Right</button>
+        <button id="viewLeft" type="button" class="menu-item menu-check" role="menuitemradio" data-view="left">Left</button>
+        <button id="viewBack" type="button" class="menu-item menu-check" role="menuitemradio" data-view="back">Back</button>
+        <button id="viewTop" type="button" class="menu-item menu-check" role="menuitemradio" data-view="top">Top</button>
+        <button id="viewBottom" type="button" class="menu-item menu-check" role="menuitemradio" data-view="bottom">Bottom</button>
+      </div>
+    </div>
+  </div>
   <div id="toolbar">
-    <span id="appVersion" class="app-version" translate="no">Structural Toolbox</span>
     <button id="btnGuiMode" type="button" class="btn-secondary" title="Switch Simple GUI / Advanced GUI (WIP)">Simple GUI</button>
-    <button id="btnNew" type="button">New</button>
-    <button id="btnOpen" type="button">Open</button>
-    <button id="btnSave" type="button" title="Save (Ctrl+S)">Save</button>
-    <button id="btnClose" type="button" class="btn-secondary">Close</button>
-    <span id="modelPath" class="model-path" title="" translate="no"></span>
     <button id="btnReload" type="button">Reload</button>
     <button id="btnSolve" type="button" title="Solve (F5)">Solve</button>
     <button id="btnModal" type="button" class="btn-secondary" title="Eigenvalue analysis: natural periods and mode shapes">Modal…</button>
@@ -36,17 +58,6 @@
     <button id="btnReport" type="button" class="btn-secondary advanced-only" title="Write the calculation report or the wall-quantity report (PDF / HTML / Markdown)">Report…</button>
     <button id="btnTogglePanel" type="button" class="btn-secondary" title="Show/hide results panel">Results</button>
     <button id="btnToggleOptions" type="button" class="btn-secondary" title="Display options">Options</button>
-    <button id="btnToggleAxes" type="button" class="btn-secondary active" title="Show/hide origin XYZ axes">Axes</button>
-    <button id="btnViewProjection" type="button" class="btn-secondary" title="Switch perspective / parallel (axonometric)">View: Perspective</button>
-    <select id="viewPreset" title="Standard views">
-      <option value="">View…</option>
-      <option value="front">Front</option>
-      <option value="right">Right</option>
-      <option value="left">Left</option>
-      <option value="back">Back</option>
-      <option value="top">Top</option>
-      <option value="bottom">Bottom</option>
-    </select>
     <button id="btnToggleSelect" type="button" class="btn-secondary" title="Pick mode (P). Nodes (N) / Elements (E) in panel">Pick mode</button>
     <button id="btnToggleDistance" type="button" class="btn-secondary" title="Distance (D)">Distance</button>
     <span id="status">Loading…</span>

@@ -289,7 +289,59 @@ def _macos_chromium_app_args(url: str) -> List[str]:
     return args
 
 
+MACOS_APP_BUNDLE = os.path.join("~", "Applications", "Structural Toolbox.app")
+
+
+def _macos_native_app() -> Optional[str]:
+    """Executable of the installed Structural Toolbox app, when it is the native one.
+
+    The app shows the GUI in its own window, with its own menu bar (File, Edit,
+    Window) in place of the browser's. The bundle can also hold a launcher
+    script, which starts `stb gui` itself and must not be called from here.
+    """
+
+    if os.environ.get("STB_GUI_NATIVE", "").strip() == "0":
+        return None
+    override = os.environ.get("STB_NATIVE_APP", "").strip()
+    path = override
+    if not path:
+        # In a source checkout the app is built from the checkout (and rebuilt
+        # when its source changes), so no installer is needed to try a change.
+        from stb_gui.mac_dev_app import dev_app_executable
+
+        path = dev_app_executable() or os.path.join(
+            os.path.expanduser(MACOS_APP_BUNDLE), "Contents", "MacOS", "launch")
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(4)
+    except OSError:
+        return None
+    mach_o = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
+    return path if head in mach_o and os.access(path, os.X_OK) else None
+
+
+def _macos_native_window(url: str) -> bool:
+    """Show *url* (a local server) in the Structural Toolbox app."""
+
+    match = re.match(r"^http://(127\.0\.0\.1|localhost)(?::(\d+))?(/.*)?$", url)
+    app = _macos_native_app()
+    if not match or not app or (match.group(3) or "/") != "/":
+        return False
+    env = dict(os.environ)
+    env["STB_GUI_PORT"] = match.group(2) or "80"
+    try:
+        subprocess.Popen(
+            [app], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True,
+        )
+        return True
+    except OSError:
+        return False
+
+
 def _macos_new_window(url: str) -> bool:
+    if _macos_native_window(url):
+        return True
     for app in ("Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"):
         if _spawn(["open", "-na", app, "--args", *_macos_chromium_app_args(url)]):
             return True

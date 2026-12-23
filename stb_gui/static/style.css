@@ -12,7 +12,147 @@ html, body {
   accent-color: #555568;
 }
 
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+#menubar {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  padding: 0 0.4rem;
+  background: #1f1f29;
+  border-bottom: 1px solid #3a3a48;
+  font-size: 13px;
+  position: relative;
+  z-index: 30;
+}
+
+/* The macOS app has these commands in the system menu bar. */
+html[data-native-menu] #menubar {
+  display: none;
+}
+
+html[data-native-menu] .float-panel {
+  top: 56px;
+  max-height: calc(100vh - 68px);
+}
+
+#menubar .menu {
+  position: relative;
+}
+
+#menubar .menu-title {
+  background: transparent;
+  color: #e8e6ed;
+  border: none;
+  border-radius: 4px;
+  padding: 0.3rem 0.65rem;
+  margin: 0.15rem 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+#menubar .menu-title:hover,
+#menubar .menu.open .menu-title {
+  background: #3a3a48;
+}
+
+#menubar .menu-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  min-width: 190px;
+  padding: 0.3rem 0;
+  background: rgba(37, 37, 48, 0.98);
+  border: 1px solid #5a5a68;
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+#menubar .menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 1.5rem;
+  width: 100%;
+  background: transparent;
+  color: #e8e6ed;
+  border: none;
+  padding: 0.4rem 0.85rem;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+#menubar .menu-item:hover,
+#menubar .menu-item:focus-visible {
+  background: #3a3a48;
+  outline: none;
+}
+
+/* Items that carry a tick: a toggle that is on, or the current choice. */
+#menubar .menu-item.menu-check {
+  justify-content: flex-start;
+  gap: 0.45rem;
+}
+
+#menubar .menu-item.menu-check::before {
+  content: "";
+  flex: 0 0 1em;
+}
+
+#menubar .menu-item.menu-check.active::before {
+  content: "\2713";
+}
+
+#menubar .menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#menubar .menu-shortcut {
+  color: #9a98a6;
+}
+
+#menubar .menu-separator {
+  height: 1px;
+  margin: 0.3rem 0;
+  background: #3a3a48;
+}
+
+html[data-theme="light"] #menubar {
+  background: #eef0f4;
+  border-bottom-color: #d5d9e2;
+}
+
+html[data-theme="light"] #menubar .menu-title,
+html[data-theme="light"] #menubar .menu-item {
+  color: #1f2937;
+}
+
+html[data-theme="light"] #menubar .menu-title:hover,
+html[data-theme="light"] #menubar .menu.open .menu-title,
+html[data-theme="light"] #menubar .menu-item:hover,
+html[data-theme="light"] #menubar .menu-item:focus-visible {
+  background: #dde3f0;
+}
+
+html[data-theme="light"] #menubar .menu-list {
+  background: #ffffff;
+  border-color: #c9ced9;
+}
+
+html[data-theme="light"] #menubar .menu-separator {
+  background: #d5d9e2;
+}
+
+html[data-theme="light"] #menubar .menu-shortcut {
+  color: #6b7280;
+}
+
 #toolbar {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -134,8 +274,9 @@ html[data-gui-mode="simple"] .advanced-only {
 #viewport {
   position: relative;
   width: 100%;
-  height: calc(100% - 44px);
+  flex: 1 1 0;
   min-height: 300px;
+  overflow: hidden;
 }
 
 #viewport canvas {
@@ -417,10 +558,10 @@ html[data-gui-mode="simple"] .advanced-only {
 
 .float-panel {
   position: fixed;
-  top: 56px;
+  top: 88px;
   right: 12px;
   width: 240px;
-  max-height: calc(100vh - 68px);
+  max-height: calc(100vh - 100px);
   z-index: 100;
   display: flex;
   flex-direction: column;
@@ -440,7 +581,7 @@ html[data-gui-mode="simple"] .advanced-only {
 .float-panel-selection {
   left: 12px;
   right: auto;
-  top: 56px;
+  top: 88px;
   width: 340px;
 }
 

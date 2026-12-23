@@ -39,6 +39,7 @@ Windows は `py -3 -m venv .venv` と `.\.venv\Scripts\pip`。
 
 - `report` / `wallcalc` / `loads` は Full 版のみ（`stb_cli/full_commands.py`）。
 - 終了コード: `0` 成功、`1` 入力エラー、`2` 解析エラー。
+- Mac の `stb gui` は、ブラウザではなく Structural Toolbox アプリのウィンドウで開く。リポジトリから起動したときは、アプリを `installer/mac/StructuralToolboxApp.swift` から `installer/dist/_dev_app/` に自動ビルドし（ソースが新しければ再ビルド）、リポジトリのサーバーを表示する。GUI の変更を確かめるのにインストーラは要らない。ブラウザで開くなら `STB_GUI_NATIVE=0 stb gui`。
 - 出力は `-o` 省略で標準出力。試し書きは `tests/_tmp_out/`（Git 対象外）へ。`examples/cantilever.out` は追跡されているので上書きに注意。
 
 ## Python API

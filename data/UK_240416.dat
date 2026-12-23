@@ -2439,6 +2439,7 @@ DLOD,     30,    1,    4,        0.8,        0.0,        0.0
 # --- LOAD NAME(LNME) ---
 #       LC, TYPE, LABEL
 #   TYPE: 1=DL  2=LL  3=LL(E)  4=S  5=W  6=E  7=CUSTOM(label required)
+LNME,      0,    1,         DL
 # --- PROJECT LNME (auto) ---
 LNME,      1,    3,      LL(E)
 # --- END PROJECT LNME (auto) ---

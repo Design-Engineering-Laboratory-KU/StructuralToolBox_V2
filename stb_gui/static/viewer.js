@@ -251,8 +251,6 @@ const el = {
   btnToggleOptions: document.getElementById("btnToggleOptions"),
   optTheme: document.getElementById("optTheme"),
   btnGuiMode: document.getElementById("btnGuiMode"),
-  btnViewProjection: document.getElementById("btnViewProjection"),
-  viewPreset: document.getElementById("viewPreset"),
   btnToggleAxes: document.getElementById("btnToggleAxes"),
   btnToggleSelect: document.getElementById("btnToggleSelect"),
   btnToggleDistance: document.getElementById("btnToggleDistance"),
@@ -610,7 +608,12 @@ function resolveInitialModel(models, serverDefault) {
 }
 
 function setStatus(msg) {
-  el.status.textContent = msg;
+  // The file name is in the info overlay (bottom left); the status line says
+  // what happened, without repeating it.
+  let text = String(msg == null ? "" : msg);
+  const path = currentModelPath || "";
+  if (path && text.startsWith(path + " — ")) text = text.slice(path.length + 3);
+  el.status.textContent = text;
 }
 
 function analysisComplete(model) {
@@ -3586,7 +3589,8 @@ function initContextMenu() {
 function refreshDisplayStatus(model) {
   const path = model.path || getCurrentModelPath() || "";
   const lcKey = String(el.lcSelect.value);
-  let extra = analysisComplete(model) ? " (solved)" : "";
+  const lead = analysisComplete(model) ? "solved — " : "";
+  let extra = "";
   if (analysisComplete(model) && !modelHasForceData(model, lcKey)) {
     extra += " — force data unavailable (restart stb gui)";
   }
@@ -3594,7 +3598,7 @@ function refreshDisplayStatus(model) {
       !modelHasReactionData(model, lcKey)) {
     extra += " — no reaction data for LC " + lcKey;
   }
-  setStatus(path + extra + " — " + model.nodes.length + " nodes, " + model.elements.length + " elements");
+  setStatus(lead + model.nodes.length + " nodes, " + model.elements.length + " elements" + extra);
 }
 
 function boolOnOff(v) {
@@ -3771,19 +3775,51 @@ function applyOrthoProjection() {
   camera.updateProjectionMatrix();
 }
 
+// The View menu ticks the current projection and standard view.
+let currentViewPreset = "";
+
 function updateViewProjectionUi() {
-  if (!el.btnViewProjection) return;
-  const parallel = cameraProjectionMode === "parallel";
-  el.btnViewProjection.textContent = parallel ? "View: Parallel" : "View: Perspective";
-  el.btnViewProjection.classList.toggle("active", parallel);
-  el.btnViewProjection.title = parallel
-    ? "Switch to perspective view"
-    : "Switch to parallel (axonometric) view";
+  document.querySelectorAll("#menubar [data-projection]").forEach((item) => {
+    const on = item.dataset.projection === cameraProjectionMode;
+    item.classList.toggle("active", on);
+    item.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  reportViewMenuState();
 }
 
 function updateViewPresetUi(name) {
-  if (!el.viewPreset) return;
-  el.viewPreset.value = name && STANDARD_VIEWS[name] ? name : "";
+  currentViewPreset = name && STANDARD_VIEWS[name] ? name : "";
+  document.querySelectorAll("#menubar [data-view]").forEach((item) => {
+    const on = item.dataset.view === currentViewPreset;
+    item.classList.toggle("active", on);
+    item.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  reportViewMenuState();
+}
+
+function updateAxesUi() {
+  if (el.btnToggleAxes) {
+    el.btnToggleAxes.classList.toggle("active", showWorldAxes);
+    el.btnToggleAxes.setAttribute("aria-checked", showWorldAxes ? "true" : "false");
+  }
+  reportViewMenuState();
+}
+
+// The macOS app has the View menu in the system menu bar: tell it what to tick,
+// and which language the GUI is in.
+document.addEventListener("stb-language", () => reportViewMenuState());
+
+function reportViewMenuState() {
+  const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.stbMenuState;
+  if (!handler) return;
+  try {
+    handler.postMessage({
+      axes: !!showWorldAxes,
+      projection: cameraProjectionMode,
+      view: currentViewPreset,
+      lang: document.documentElement.lang === "ja" ? "ja" : "en",
+    });
+  } catch (_) { /* not in the app */ }
 }
 
 function setCameraProjectionMode(mode, options) {
@@ -3917,6 +3953,11 @@ function initThree() {
   scene.add(axesGroup);
 
   window.addEventListener("resize", onResize);
+  // The view takes what the menu bar and the toolbar leave, and the toolbar
+  // changes height when its buttons wrap or are hidden.
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => { onResize(); requestRender(); }).observe(el.viewport);
+  }
   applyViewerInteractionControls();
   installRenderTriggers();
   animate();
@@ -11332,13 +11373,12 @@ function startGuiHeartbeat() {
   });
 }
 
+// The product name and version go in the window's title bar only. The server
+// already writes them into the page title; this keeps an open page right.
 async function showAppVersion() {
-  const el = document.getElementById("appVersion");
-  if (!el) return;
   try {
     const info = await fetchApiJson("/api/version");
     if (info.version) {
-      el.textContent = "Structural Toolbox v" + info.version;
       document.title = "Structural Toolbox v" + info.version;
     }
   } catch (_) {
@@ -11499,6 +11539,46 @@ async function bootstrap() {
   }
 }
 
+// Menu bar: a title opens its list; a choice, a click elsewhere or Escape closes it.
+function closeMenus(except) {
+  document.querySelectorAll("#menubar .menu.open").forEach((menu) => {
+    if (menu === except) return;
+    menu.classList.remove("open");
+    menu.querySelector(".menu-list").hidden = true;
+    menu.querySelector(".menu-title").setAttribute("aria-expanded", "false");
+  });
+}
+
+function openMenu(menu) {
+  closeMenus(menu);
+  menu.classList.add("open");
+  menu.querySelector(".menu-list").hidden = false;
+  menu.querySelector(".menu-title").setAttribute("aria-expanded", "true");
+}
+
+document.querySelectorAll("#menubar .menu").forEach((menu) => {
+  const title = menu.querySelector(".menu-title");
+  title.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (menu.classList.contains("open")) closeMenus();
+    else openMenu(menu);
+  });
+  // With one menu open, moving over another title switches to it.
+  title.addEventListener("mouseenter", () => {
+    if (document.querySelector("#menubar .menu.open") && !menu.classList.contains("open")) openMenu(menu);
+  });
+  menu.querySelector(".menu-list").addEventListener("click", (ev) => {
+    if (ev.target.closest(".menu-item")) closeMenus();
+  });
+});
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest("#menubar .menu")) closeMenus();
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") closeMenus();
+});
+window.addEventListener("blur", () => closeMenus());
+
 el.btnNew.addEventListener("click", () => createNewModel());
 el.btnOpen.addEventListener("click", () => promptOpenModelFile());
 el.btnSave.addEventListener("click", () => saveCurrentModel());
@@ -11593,7 +11673,7 @@ el.btnToggleAxes.addEventListener("click", () => {
   showWorldAxes = !showWorldAxes;
   displayPrefs.showWorldAxes = showWorldAxes;
   saveDisplayPrefs();
-  el.btnToggleAxes.classList.toggle("active", showWorldAxes);
+  updateAxesUi();
   if (currentModel) {
     updateWorldAxes(currentModel);
   } else {
@@ -11650,19 +11730,13 @@ if (el.btnGuiMode) {
   });
 }
 
-if (el.btnViewProjection) {
-  el.btnViewProjection.addEventListener("click", () => {
-    toggleCameraProjectionMode();
-  });
-}
+document.querySelectorAll("#menubar [data-projection]").forEach((item) => {
+  item.addEventListener("click", () => setCameraProjectionMode(item.dataset.projection));
+});
 
-if (el.viewPreset) {
-  el.viewPreset.addEventListener("change", () => {
-    const name = el.viewPreset.value;
-    if (!name) return;
-    setStandardView(name);
-  });
-}
+document.querySelectorAll("#menubar [data-view]").forEach((item) => {
+  item.addEventListener("click", () => setStandardView(item.dataset.view));
+});
 
 if (el.btnClearSelection) {
   el.btnClearSelection.addEventListener("click", () => clearSelection());
@@ -12043,9 +12117,7 @@ function initDisplayPrefs() {
   loadDisplayPrefs();
   applyDisplayPrefsToUi();
   showWorldAxes = !!displayPrefs.showWorldAxes;
-  if (el.btnToggleAxes) {
-    el.btnToggleAxes.classList.toggle("active", showWorldAxes);
-  }
+  updateAxesUi();
 }
 
 function readOptionsFromUi() {

@@ -98,7 +98,7 @@ def create_app(default_model=None, watch_client=False, exit_with_browser=None):
     default_model = normalize_model_relpath(default_model)
     try:
         from fastapi import FastAPI, HTTPException, Query, Body
-        from fastapi.responses import FileResponse, JSONResponse
+        from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
     except ImportError:
         raise ImportError(
             "Structural Toolbox GUI requires fastapi and uvicorn. "
@@ -132,10 +132,14 @@ def create_app(default_model=None, watch_client=False, exit_with_browser=None):
 
     @app.get("/")
     def index():
-        return FileResponse(
-            os.path.join(_STATIC_DIR, "index.html"),
-            headers={"Cache-Control": "no-cache, must-revalidate"},
-        )
+        # The window's title bar shows the page title: give it the version from
+        # the start (the macOS app reads the title once, when the page loads).
+        with open(os.path.join(_STATIC_DIR, "index.html"), encoding="utf-8") as handle:
+            html = handle.read()
+        html = html.replace(
+            "<title>Structural Toolbox</title>",
+            "<title>Structural Toolbox v{0}</title>".format(stb_version), 1)
+        return HTMLResponse(html, headers={"Cache-Control": "no-cache, must-revalidate"})
 
     @app.get("/static/{asset_path:path}")
     def static_asset(asset_path: str):

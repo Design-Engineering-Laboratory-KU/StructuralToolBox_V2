@@ -21,6 +21,80 @@ from stb_gui.browser import (
 
 class TestGuiBrowser(unittest.TestCase):
 
+    def test_macos_uses_the_native_app_when_installed(self):
+        import stat
+        import tempfile
+
+        from stb_gui import browser
+
+        with tempfile.TemporaryDirectory() as tmp:
+            native = os.path.join(tmp, "launch")
+            with open(native, "wb") as fh:
+                fh.write(b"\xca\xfe\xba\xbe" + b"\0" * 16)
+            os.chmod(native, os.stat(native).st_mode | stat.S_IXUSR)
+            script = os.path.join(tmp, "script")
+            with open(script, "wb") as fh:
+                fh.write(b"#!/bin/bash\n")
+            os.chmod(script, os.stat(script).st_mode | stat.S_IXUSR)
+
+            with mock.patch.dict(os.environ, {"STB_NATIVE_APP": native}), \
+                 mock.patch("stb_gui.browser.subprocess.Popen") as popen:
+                self.assertTrue(browser._macos_new_window("http://127.0.0.1:8791/"))
+                cmd = popen.call_args[0][0]
+                self.assertEqual(cmd, [native])
+                self.assertEqual(popen.call_args[1]["env"]["STB_GUI_PORT"], "8791")
+
+            # A launcher script would start `stb gui` again: use the browser.
+            with mock.patch.dict(os.environ, {"STB_NATIVE_APP": script}), \
+                 mock.patch("stb_gui.browser._spawn", return_value=True) as spawn:
+                self.assertTrue(browser._macos_new_window("http://127.0.0.1:8791/"))
+                self.assertEqual(spawn.call_args[0][0][0], "open")
+
+            # Switched off, or not the GUI's own page: the browser.
+            with mock.patch.dict(os.environ, {"STB_NATIVE_APP": native, "STB_GUI_NATIVE": "0"}):
+                self.assertIsNone(browser._macos_native_app())
+            with mock.patch.dict(os.environ, {"STB_NATIVE_APP": native}), \
+                 mock.patch("stb_gui.browser.subprocess.Popen") as popen:
+                self.assertFalse(browser._macos_native_window("https://example.com/"))
+                popen.assert_not_called()
+
+    def test_macos_dev_app_is_built_from_the_checkout_when_stale(self):
+        import tempfile
+
+        from stb_gui import mac_dev_app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = os.path.join(tmp, "App.swift")
+            bundle = os.path.join(tmp, "Structural Toolbox.app")
+            executable = os.path.join(bundle, "Contents", "MacOS", "launch")
+            built = []
+
+            def fake_build(path):
+                built.append(path)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as fh:
+                    fh.write(b"x")
+                return True
+
+            with mock.patch.object(mac_dev_app, "SWIFT_SOURCE", source), \
+                 mock.patch.object(mac_dev_app, "DEV_BUNDLE", bundle), \
+                 mock.patch.object(mac_dev_app, "_build", side_effect=fake_build), \
+                 mock.patch("stb_gui.mac_dev_app.shutil.which", return_value="/usr/bin/swiftc"):
+                # An installed copy has no Swift source: nothing to build.
+                self.assertIsNone(mac_dev_app.dev_app_executable())
+                with open(source, "w") as fh:
+                    fh.write("// app")
+                self.assertEqual(mac_dev_app.dev_app_executable(), executable)
+                self.assertEqual(len(built), 1)
+                # Up to date: used as it is.
+                os.utime(executable, (os.path.getmtime(source) + 10,) * 2)
+                self.assertEqual(mac_dev_app.dev_app_executable(), executable)
+                self.assertEqual(len(built), 1)
+                # The source changed: built again.
+                os.utime(source, (os.path.getmtime(executable) + 10,) * 2)
+                self.assertEqual(mac_dev_app.dev_app_executable(), executable)
+                self.assertEqual(len(built), 2)
+
     def test_open_gui_browser_falls_back_to_webbrowser(self):
         with mock.patch("stb_gui.browser._windows_new_window", return_value=False), \
              mock.patch("stb_gui.browser._macos_new_window", return_value=False), \

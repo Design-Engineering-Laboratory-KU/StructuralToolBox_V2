@@ -42,6 +42,7 @@ function Copy-Payload {
     $ExcludeFileNames = @('Presentation1.pptx')
     Get-ChildItem -LiteralPath $RepoRoot -Force -File | ForEach-Object {
         if ($ExcludeFileNames -contains $_.Name) { return }
+        if ($_.Name -like 'Screenshot *') { return }
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $Dest $_.Name) -Force
     }
 

@@ -10,6 +10,12 @@ const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "TEXTAREA", "PRE", "CODE"]);
 
 const JA = {
   // Toolbar
+  "File": "ファイル",
+  "View": "表示",
+  "Perspective": "透視投影",
+  "Parallel": "平行投影",
+  "Parallel (axonometric) view": "平行投影（軸測投影）",
+  "solved": "解析済み",
   "New": "新規",
   "Open": "開く",
   "Save": "保存",
@@ -524,6 +530,8 @@ export function setLanguage(lang) {
   }
   const select = document.getElementById("optLanguage");
   if (select) select.value = currentLang;
+  // The macOS app shows its menu bar in the same language (viewer.js passes it on).
+  try { document.dispatchEvent(new CustomEvent("stb-language", { detail: currentLang })); } catch (e) { /* ignore */ }
 }
 
 function initialLanguage() {
