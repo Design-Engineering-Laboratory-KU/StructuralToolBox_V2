@@ -1,6 +1,7 @@
 import datetime
 
 from nd   import Nd, NMas
+from dynamic import DampingSpec, DynamicSettings
 from elm  import Elm1D
 from ejnt import EJnt
 from mat  import Mat
@@ -84,6 +85,68 @@ def _next_dmat_id(dmats_by_id, used_ids):
     return (max(ids) + 1) if ids else 1
 
 
+def _wave_direction(value):
+    text = str(value).strip().upper()
+    if text in ("X", "Y", "Z"):
+        return "XYZ".index(text)
+    try:
+        direction = int(text)
+    except ValueError:
+        direction = -1
+    if direction not in (0, 1, 2):
+        raise ValueError("WAVE DIR must be 0 (X), 1 (Y) or 2 (Z)")
+    return direction
+
+
+def _dynamic_settings_lines(dyna):
+    """Input echo of the DYNA, DAMP, WAVE and DOUT records."""
+
+    if dyna is None or dyna.is_empty():
+        return ""
+
+    def num(value, fmt):
+        return fmt.format("" if value is None else value)
+
+    lns = ""
+    if dyna.dt is not None or dyna.duration is not None or dyna.snapshot_dt is not None:
+        lns += "# --- TIME HISTORY SETTINGS(DYNA) ---\n"
+        lns += "# DYNA,       DT,     TEND,     SNAP\n"
+        lns += "#            (s)       (s)       (s)\n"
+        lns += ", ".join(["DYNA"] + [num(v, "{0:>8}") for v in
+                                    (dyna.dt, dyna.duration, dyna.snapshot_dt)]) + "\n\n"
+    if dyna.damping is not None:
+        d = dyna.damping
+        lns += "# --- DAMPING(DAMP) ---\n"
+        lns += "#   TYPE: 0=NONE  1=STIFFNESS PROPORTIONAL  2=RAYLEIGH\n"
+        lns += "# DAMP, TYPE,       H1,       H2,  MODE1,  MODE2,       T1,       T2\n"
+        lns += ", ".join([
+            "DAMP", "{0:>4}".format(d.type), "{0:>8}".format(d.h1), "{0:>8}".format(d.h2),
+            "{0:>6}".format(d.mode1), "{0:>6}".format(d.mode2),
+            num(d.t1, "{0:>8}"), num(d.t2, "{0:>8}"),
+        ]) + "\n\n"
+    if dyna.waves:
+        lns += "# --- GROUND MOTION(WAVE) ---\n"
+        lns += "#   DIR: 0=X  1=Y  2=Z\n"
+        lns += "# WAVE,  DIR,                     FILE,    SCALE\n"
+        for direction, fname, scale in dyna.waves:
+            lns += ", ".join(["WAVE", "{0:>4}".format(direction),
+                              "{0:>24}".format(fname), "{0:>8}".format(scale)]) + "\n"
+        lns += "\n"
+    if dyna.levels:
+        lns += "# --- LEVELS FOR THE LEVEL RESPONSE(DLVL) ---\n"
+        lns += "# DLVL, Z, Z, ...   (m)\n"
+        lns += ", ".join(["DLVL"] + ["{0:>8}".format(z) for z in dyna.levels]) + "\n\n"
+    if dyna.out_nodes or dyna.out_elems:
+        lns += "# --- TIME HISTORY OUTPUT(DOUT) ---\n"
+        lns += "#   TYPE: 0=NODE  1=ELEMENT\n"
+        for kind, ids in ((0, dyna.out_nodes), (1, dyna.out_elems)):
+            if ids:
+                lns += ", ".join(["DOUT", "{0:>4}".format(kind)] +
+                                 ["{0:>6}".format(i) for i in ids]) + "\n"
+        lns += "\n"
+    return lns
+
+
 def ReadLines(_lns):
 
     nds   = []
@@ -94,6 +157,7 @@ def ReadLines(_lns):
     cons  = []
     lds   = [] 
     nmass = []
+    dyna = DynamicSettings()
     elds  = []
     alds  = []
     glds  = []
@@ -404,6 +468,55 @@ def ReadLines(_lns):
 
             nmass.append(NMas(nid, mass))
 
+        elif key == "DYNA":
+
+            dyna.dt          = _opt_float(items, 1)
+            dyna.duration    = _opt_float(items, 2)
+            dyna.snapshot_dt = _opt_float(items, 3)
+            for name, value in (("DT", dyna.dt), ("TEND", dyna.duration), ("SNAP", dyna.snapshot_dt)):
+                if value is not None and not value > 0.0:
+                    raise ValueError("DYNA {0} must be positive".format(name))
+
+        elif key == "DAMP":
+
+            mode1 = _opt_float(items, 4)
+            mode2 = _opt_float(items, 5)
+            try:
+                dyna.damping = DampingSpec(
+                    int(items[1]),
+                    _opt_float(items, 2) or 0.0,
+                    _opt_float(items, 3),
+                    1 if mode1 is None else int(mode1),
+                    2 if mode2 is None else int(mode2),
+                    _opt_float(items, 6),
+                    _opt_float(items, 7),
+                )
+            except ValueError as ex:
+                raise ValueError("DAMP: {0}".format(ex)) from None
+
+        elif key == "WAVE":
+
+            direction = _wave_direction(items[1])
+            fname = str(items[2]).strip() if len(items) > 2 else ""
+            if not fname:
+                raise ValueError("WAVE needs a ground motion file")
+            scale = _opt_float(items, 3)
+            if any(d == direction for d, _, _ in dyna.waves):
+                raise ValueError("WAVE is given twice for direction {0}".format("XYZ"[direction]))
+            dyna.waves.append((direction, fname, 1.0 if scale is None else scale))
+
+        elif key == "DLVL":
+
+            dyna.levels.extend(float(v) for v in items[1:] if str(v).strip() != "")
+
+        elif key == "DOUT":
+
+            kind = int(items[1])
+            if kind not in (0, 1):
+                raise ValueError("DOUT TYPE must be 0 (node) or 1 (element)")
+            ids = [int(v) for v in items[2:] if str(v).strip() != ""]
+            (dyna.out_nodes if kind == 0 else dyna.out_elems).extend(ids)
+
         elif key == "ELOD":
 
             eid =   int(items[1])
@@ -583,6 +696,7 @@ def ReadLines(_lns):
     for nm in nmass:
         nm.FindNd(mdl.nodes_by_id)
     mdl.nmass = nmass
+    mdl.dyna = None if dyna.is_empty() else dyna
 
     return mdl
 
@@ -822,6 +936,9 @@ def RegisterInputData(_mdl: Mdl):
         for nm in nmass:
             lns += nm.OutputNMasInfo()
         lns += "\n"
+
+    ## time-history settings (written only when present)
+    lns += _dynamic_settings_lines(getattr(_mdl, "dyna", None))
 
     ## element load
     lns += "# --- ELEMENT LOAD(ELOD) ---\n"

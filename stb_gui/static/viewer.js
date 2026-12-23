@@ -186,6 +186,7 @@ const el = {
   btnSolve: document.getElementById("btnSolve"),
   btnInput: document.getElementById("btnInput"),
   btnModal: document.getElementById("btnModal"),
+  btnDynamic: document.getElementById("btnDynamic"),
   btnProject: document.getElementById("btnProject"),
   btnLoads: document.getElementById("btnLoads"),
   btnPractice: document.getElementById("btnPractice"),
@@ -413,6 +414,14 @@ const modalOverlay = {
   scale: 40,        // slider value, 0..100
   animate: true,
   speed: 1,         // 1 = real time, 0.1 = ten times slower, 0 = fixed 2 s cycle
+  // Time-history response (data.frames): position on the time axis.
+  time: 0,          // s
+  playing: false,
+  playFrom: 0,      // performance.now() at which `time` was current
+  factor: 0,        // displacement magnification; 0 = chosen automatically
+  lineNode: null,
+  pointNode: null,
+  lastFrame: -1,
   showMass: true,
   lines: null,
   lineBase: null,
@@ -9114,6 +9123,7 @@ const CHILD_WINDOW_NAMES = {
   loadsVerify: "stb_loads_verify",
   practiceVerify: "stb_practice_verify",
   modal: "stb_modal",
+  dynamic: "stb_dynamic",
   wallQuantity: "stb_wall_quantity",
   report: "stb_report_output",
   results: "stb_gui_results",
@@ -10433,21 +10443,32 @@ function rebuildModalOverlay() {
   disposeModalOverlayObjects();
   const o = modalOverlay;
   if (!o.data || !currentModel || !modalGroup) return;
-  const shape = o.data.shapes[o.mode];
-  if (!shape) return;
+  const frames = o.data.frames || null;
+  const shape = frames ? null : o.data.shapes[o.mode];
+  if (!frames && !shape) return;
   const nodes = o.data.nodes;
 
   const base = [];
   const disp = [];
+  const lineNode = [];
   for (const e of o.data.elements) {
     if (!isMemberElementVisible(e[2])) continue;
     for (let c = 0; c < 2; c++) {
       const n = nodes[e[c]];
-      const d = shape[e[c]];
       base.push(n[1], n[2], n[3]);
-      disp.push(d[0], d[1], d[2]);
+      if (frames) {
+        // Filled from the frame of the current time, see tickModalOverlay.
+        disp.push(0, 0, 0);
+        lineNode.push(e[c]);
+      } else {
+        const d = shape[e[c]];
+        disp.push(d[0], d[1], d[2]);
+      }
     }
   }
+  o.lineNode = frames ? new Int32Array(lineNode) : null;
+  o.pointNode = null;
+  o.lastFrame = -1;
   if (base.length >= 6) {
     o.lineBase = new Float32Array(base);
     o.lineDisp = new Float32Array(disp);
@@ -10458,7 +10479,7 @@ function rebuildModalOverlay() {
 
   const pBase = [];
   const pDisp = [];
-  if (o.showMass) {
+  if (o.showMass && !frames) {
     nodes.forEach((n, i) => {
       if (!(n[4] > 0) || !isNodeVisible(n[0])) return;
       pBase.push(n[1], n[2], n[3]);
@@ -10487,6 +10508,7 @@ function rebuildModalOverlay() {
 function tickModalOverlay(timeMs) {
   const o = modalOverlay;
   if (!o.data || (!o.lines && !o.points) || !currentModel) return false;
+  if (o.data.frames) return tickResponseOverlay(timeMs);
   // Shapes are scaled to a largest translation of 1. One cycle takes the
   // mode's natural period divided by the playback speed, or two seconds when
   // the speed is 0 (same pace for every mode).
@@ -10515,9 +10537,73 @@ function tickModalOverlay(timeMs) {
   return true;
 }
 
+// Time-history response: the shape at the current time, magnified.
+function responseOverlayTime(timeMs) {
+  const o = modalOverlay;
+  const end = o.data.frameTimes[o.data.frameTimes.length - 1];
+  if (!o.playing) return Math.min(Math.max(o.time, 0), end);
+  const t = o.time + ((timeMs - o.playFrom) / 1000) * (o.speed > 0 ? o.speed : 1);
+  if (t >= end) {
+    // Stop at the end rather than loop: the last shape stays on screen.
+    o.time = end;
+    o.playing = false;
+    return end;
+  }
+  return t;
+}
+
+function responseOverlayFactor() {
+  const o = modalOverlay;
+  // A magnification typed in the response window; otherwise one that makes
+  // the largest displacement a tenth of the model size.
+  if (o.factor > 0) return o.factor;
+  const peak = o.data.maxDisp > 0 ? o.data.maxDisp : 1;
+  return ((o.scale / 100) * 0.25 * modelSpan(currentModel)) / peak;
+}
+
+function tickResponseOverlay(timeMs) {
+  const o = modalOverlay;
+  if (!o.lines) return false;
+  const times = o.data.frameTimes;
+  const t = responseOverlayTime(timeMs);
+  // Frames are evenly spaced; blend the two around t.
+  const step = times.length > 1 ? times[1] - times[0] : 1;
+  const x = Math.min(Math.max(t / step, 0), times.length - 1);
+  const i0 = Math.floor(x);
+  const i1 = Math.min(i0 + 1, times.length - 1);
+  const w = x - i0;
+  const factor = responseOverlayFactor();
+  const key = x * 1e6 + factor;
+  if (key === o.lastFrame) return false;
+  o.lastFrame = key;
+
+  const frames = o.data.frames;
+  const nn3 = o.data.nodes.length * 3;
+  const a = i0 * nn3;
+  const b = i1 * nn3;
+  const buf = o.lines.geometry.attributes.instanceStart.data;
+  const arr = buf.array;
+  const base = o.lineBase;
+  const node = o.lineNode;
+  for (let v = 0; v < node.length; v++) {
+    const n3 = node[v] * 3;
+    for (let c = 0; c < 3; c++) {
+      const d = frames[a + n3 + c] * (1 - w) + frames[b + n3 + c] * w;
+      arr[v * 3 + c] = base[v * 3 + c] + d * factor;
+    }
+  }
+  buf.needsUpdate = true;
+  o.lastAmp = factor;
+  return true;
+}
+
 function modalOverlayLabel() {
   const o = modalOverlay;
   if (!o.data) return "";
+  if (o.data.frames) {
+    return "response x" + responseOverlayFactor().toFixed(1)
+      + (o.data.label ? " (" + o.data.label + ")" : "");
+  }
   const m = o.data.modes[o.mode];
   if (!m) return "";
   return "mode shape " + m.mode + ": T = " + m.period_s.toFixed(4) + " s ("
@@ -10534,6 +10620,46 @@ function applyModalOverlayOptions(opts) {
   if (opts.showMass != null) o.showMass = !!opts.showMass;
 }
 
+// Time-history response handed over by the response window (dynamic.html).
+// data: { nodes, elements, frameTimes, frames (Float32Array, frames x nodes x 3),
+//         maxDisp, label }
+function showResponseOverlay(path, data, opts) {
+  modalOverlay.data = {
+    nodes: JSON.parse(JSON.stringify(data.nodes)),
+    elements: JSON.parse(JSON.stringify(data.elements)),
+    frameTimes: Array.from(data.frameTimes),
+    // Copied into this window: the response window may close.
+    frames: Float32Array.from(data.frames),
+    maxDisp: Number(data.maxDisp) || 0,
+    label: String(data.label || ""),
+    modes: [],
+    shapes: [],
+  };
+  modalOverlay.path = String(path || "");
+  modalOverlay.mode = 0;
+  modalOverlay.time = 0;
+  modalOverlay.playing = false;
+  modalOverlay.factor = opts && opts.factor > 0 ? Number(opts.factor) : 0;
+  applyModalOverlayOptions(opts);
+  rebuildScene();
+}
+
+function setResponseOverlayOptions(opts) {
+  const o = modalOverlay;
+  if (!o.data || !o.data.frames || !opts) return;
+  const now = performance.now();
+  // Fix the running clock before the speed or the play state changes.
+  const current = responseOverlayTime(now);
+  if (opts.factor != null) o.factor = Math.max(0, Number(opts.factor) || 0);
+  if (opts.speed != null) o.speed = Math.max(0, Number(opts.speed) || 0);
+  o.time = opts.time != null ? Math.max(0, Number(opts.time) || 0) : current;
+  if (opts.playing != null) o.playing = !!opts.playing;
+  o.playFrom = now;
+  o.lastFrame = -1;
+  if (currentModel) updateViewerInfoOverlay(currentModel);
+  requestRender();
+}
+
 function showModalOverlay(path, data, opts) {
   // Copy: the data comes from the eigenvalue window, which may close.
   modalOverlay.data = JSON.parse(JSON.stringify({
@@ -10546,7 +10672,7 @@ function showModalOverlay(path, data, opts) {
 }
 
 function setModalOverlayOptions(opts) {
-  if (!modalOverlay.data) return;
+  if (!modalOverlay.data || modalOverlay.data.frames) return;
   const before = modalOverlay.mode + "|" + modalOverlay.showMass;
   applyModalOverlayOptions(opts);
   if (modalOverlay.mode >= modalOverlay.data.shapes.length) modalOverlay.mode = 0;
@@ -10558,8 +10684,12 @@ function setModalOverlayOptions(opts) {
   requestRender();
 }
 
-function clearModalOverlay() {
+// kind: "modal" or "response". Each window takes down only what it put up, so
+// closing one does not remove the other's picture.
+function clearModalOverlay(kind) {
   if (!modalOverlay.data) return;
+  const shown = modalOverlay.data.frames ? "response" : "modal";
+  if (kind && kind !== shown) return;
   modalOverlay.data = null;
   modalOverlay.path = "";
   disposeModalOverlayObjects();
@@ -10576,21 +10706,60 @@ function syncModalOverlayAfterLoad(path, solved) {
     modalOverlay.path = "";
     disposeModalOverlayObjects();
   }
-  const w = getLivingChildWindow("modal");
-  try {
-    if (w && typeof w.__stbModalModelChanged === "function") w.__stbModalModelChanged(path);
-  } catch (_) {
-    /* window is navigating or closed */
+  for (const kind of ["modal", "dynamic"]) {
+    const w = getLivingChildWindow(kind);
+    try {
+      if (w && typeof w.__stbModalModelChanged === "function") w.__stbModalModelChanged(path);
+    } catch (_) {
+      /* window is navigating or closed */
+    }
   }
 }
 
 window.__stbModalOverlay = {
   show: showModalOverlay,
   set: setModalOverlayOptions,
-  clear: clearModalOverlay,
+  clear: () => clearModalOverlay("modal"),
   // Current display state (mode index, speed, displacement amplitude in m).
   state: () => ({ mode: modalOverlay.mode, speed: modalOverlay.speed, amplitude: modalOverlay.lastAmp }),
 };
+
+window.__stbResponseOverlay = {
+  show: showResponseOverlay,
+  set: setResponseOverlayOptions,
+  clear: () => clearModalOverlay("response"),
+  // Where the animation is now (s), whether it runs, and the magnification.
+  state: () => {
+    const o = modalOverlay;
+    if (!o.data || !o.data.frames) return null;
+    return {
+      time: responseOverlayTime(performance.now()),
+      playing: o.playing,
+      factor: responseOverlayFactor(),
+    };
+  },
+};
+
+function openDynamicWindow() {
+  const path = getCurrentModelPath();
+  if (!path) {
+    setStatus("Open a model before using Response…");
+    return;
+  }
+  let url;
+  try {
+    url = guiApiUrl("/static/dynamic.html?path=" + encodeURIComponent(path), window);
+  } catch (ex) {
+    setStatus("Error: " + ex.message);
+    return;
+  }
+  const w = openNamedChildUrl("dynamic", url, "width=760,height=780,scrollbars=yes,resizable=yes");
+  if (!w) {
+    setStatus("Popup blocked — allow popups for this site");
+    return;
+  }
+  setStatus(path + " — response analysis opened");
+}
 
 function openModalWindow() {
   const path = getCurrentModelPath();
@@ -11500,6 +11669,9 @@ if (el.btnClearSelection) {
 }
 
 el.btnInput.addEventListener("click", () => openInputWindow());
+if (el.btnDynamic) {
+  el.btnDynamic.addEventListener("click", () => openDynamicWindow());
+}
 if (el.btnModal) {
   el.btnModal.addEventListener("click", () => openModalWindow());
 }

@@ -134,15 +134,7 @@ class Solve:
         lm  = self.CreateLoadMx(apply_constraints=False)
         self.InitConstrainedReactions(lm)
 
-        mpcs = getattr(self.mdl, "mpcs", [])
-        if mpcs:
-            T, reduced_dofs = self.BuildMPCTransformation()
-            kG = T.T @ kG @ T
-            lm = T.T @ lm
-            kG, lm = self.ApplySupportConstraints(kG, lm, reduced_dofs)
-        else:
-            T = None
-            kG, lm = self.ApplySupportConstraints(kG, lm)
+        kG, lm, T, _ = self.ReduceSystem(kG, lm)
 
         if self.num_lcs < 1:
             raise ValueError("Model has no load cases to solve")
@@ -694,6 +686,29 @@ class Solve:
             c.nd.reacts = reacts
 
         return
+
+    def ReduceSystem(self, _kG, _lm):
+        """Stiffness and load matrices of the system that is actually solved.
+
+        Slave DOF of the MPCs (rigid diaphragms and the like) are eliminated
+        with u = T u_reduced, then the supported rows are decoupled. Shared by
+        the static, eigenvalue and time-history solves so that all of them see
+        the same structure.
+        Returns (kG, lm, T, reduced_dofs); T is None when there is no MPC, and
+        reduced_dofs lists the full-system DOF of each row either way.
+        """
+
+        if getattr(self.mdl, "mpcs", []):
+            T, reduced_dofs = self.BuildMPCTransformation()
+            kG = T.T @ _kG @ T
+            lm = T.T @ _lm
+            kG, lm = self.ApplySupportConstraints(kG, lm, reduced_dofs)
+        else:
+            T = None
+            reduced_dofs = list(range(_kG.shape[0]))
+            kG, lm = self.ApplySupportConstraints(_kG, _lm)
+
+        return kG, lm, T, reduced_dofs
 
     def ConstrainedRows(self, _reduced_dofs=None):
         """Rows fixed by supports, expressed in the solved system's ordering."""

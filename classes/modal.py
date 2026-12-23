@@ -60,6 +60,21 @@ class ModalResult:
         return self.shapes[mode_index, self.node_ids.index(node_id), :]
 
 
+class MassSystem:
+    """The solved system of a model with mass: K (supports applied, MPC slaves
+    eliminated), its LU factorization and the mass matrix as M = L L^T."""
+
+    def __init__(self):
+        self.kG = None            # csc, reduced
+        self.lu = None
+        self.L = None             # csc, (reduced DOF, mass columns)
+        self.Ltr = None           # L^T r for unit translations in X, Y, Z
+        self.T = None             # full = T @ reduced; None without MPC
+        self.reduced_dofs = None  # full-system DOF of each reduced row
+        self.free = None          # 1.0 on free rows, 0.0 on supported rows
+        self.phi = None           # mass-normalised mode shapes (reduced)
+
+
 class ModalSolve(Solve):
     """Eigenvalue analysis of a model. The result is left in ``mdl.modal``.
 
@@ -91,6 +106,23 @@ class ModalSolve(Solve):
         res.mass_load_cases = dict(self.mass_load_cases)
         res.node_ids = [n.id for n in sorted(mdl.nds, key=lambda n: n.cid)]
 
+        ms = self.SetupMassSystem(res)
+        self.SolveModes(ms, res)
+
+        self.result = res
+        mdl.modal = res
+
+        return
+
+    def SetupMassSystem(self, res):
+        """Reduced stiffness, its factorization and the factored mass matrix.
+
+        The time-history solve builds on the same system, so that the periods
+        it sees are those of the eigenvalue analysis.
+        """
+
+        mdl = self.mdl
+
         kG = self.CreateGlobalStiffMX(apply_constraints=False)
         n_full = self.num_row
         if n_full == 0:
@@ -119,16 +151,8 @@ class ModalSolve(Solve):
         ).tocsr()
 
         dummy = np.zeros((n_full, 1), dtype=np.float64)
-        if getattr(mdl, "mpcs", []):
-            T, reduced_dofs = self.BuildMPCTransformation()
-            kG = T.T @ kG @ T
-            kG, _ = self.ApplySupportConstraints(kG, T.T @ dummy, reduced_dofs)
-            L = (T.T @ S).tocsr()
-        else:
-            T = None
-            reduced_dofs = np.arange(n_full)
-            kG, _ = self.ApplySupportConstraints(kG, dummy)
-            L = S
+        kG, _, T, reduced_dofs = self.ReduceSystem(kG, dummy)
+        L = (T.T @ S).tocsr() if T is not None else S
 
         n = kG.shape[0]
         free = np.ones(n, dtype=np.float64)
@@ -164,6 +188,25 @@ class ModalSolve(Solve):
                 "period is not finite. Add supports or lateral resistance."
             ) from None
 
+        ms = MassSystem()
+        ms.kG = kG
+        ms.lu = lu
+        ms.L = L
+        ms.Ltr = Ltr
+        ms.T = T
+        ms.reduced_dofs = reduced_dofs
+        ms.free = free
+        return ms
+
+    def SolveModes(self, ms, res):
+        """Eigenpairs of the mass system; fills the modal result."""
+
+        mdl = self.mdl
+        L = ms.L
+        lu = ms.lu
+        Ltr = ms.Ltr
+        T = ms.T
+
         mu, Y = self.MassModes(L, lu)
 
         order = np.argsort(-mu)
@@ -187,6 +230,7 @@ class ModalSolve(Solve):
         beta = Y.T @ Ltr                    # (modes, 3), mass-normalised
         total = np.sum(Ltr * Ltr, axis=0)   # (3,)
 
+        ms.phi = np.asarray(phi)   # reduced system, mass-normalised
         if T is not None:
             phi = T @ phi
         phi = np.asarray(phi)
@@ -212,9 +256,6 @@ class ModalSolve(Solve):
         res.participation = participation
         res.effective_mass_ratio = ratio
         res.shapes = shapes
-
-        self.result = res
-        mdl.modal = res
 
         return
 

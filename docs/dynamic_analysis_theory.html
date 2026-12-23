@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>時刻歴応答解析 理論マニュアル</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+  <style>
+    @page {
+      size: A4;
+      margin: 20mm 18mm 20mm 18mm;
+      @bottom-center { content: counter(page); font-size: 9pt; color: #555; }
+      @top-right { content: "Structural Toolbox  時刻歴応答解析 理論マニュアル"; font-size: 8pt; color: #777; }
+    }
+    @page :first { @top-right { content: ""; } }
+    html { font-size: 10.5pt; }
+    body {
+      box-sizing: border-box; max-width: 900px; margin: 0 auto; padding: 2rem 1.5rem;
+      background: #fff; color: #1b1b1f; line-height: 1.75;
+      font-family: "Hiragino Sans", "Yu Gothic", "Noto Sans JP", "BIZ UDGothic", sans-serif;
+    }
+    h1 { font-size: 1.9rem; margin: 0 0 0.3rem; padding-bottom: 0.5rem; border-bottom: 3px solid #2f4a7a; }
+    h2 { font-size: 1.3rem; margin: 2rem 0 0.7rem; padding: 0.2rem 0 0.2rem 0.6rem; border-left: 5px solid #2f4a7a; break-after: avoid; }
+    h3 { font-size: 1.08rem; margin: 1.4rem 0 0.5rem; break-after: avoid; }
+    p { margin: 0.55rem 0; }
+    hr { display: none; }
+    ul, ol { padding-left: 1.5rem; margin: 0.5rem 0; }
+    li { margin: 0.2rem 0; }
+    code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 0.88em; background: #eef0f4; padding: 0.08em 0.3em; border-radius: 3px; }
+    table { border-collapse: collapse; margin: 0.8rem 0; width: 100%; font-size: 0.93rem; break-inside: avoid; }
+    th, td { border: 1px solid #b9bec9; padding: 0.35rem 0.6rem; text-align: left; vertical-align: top; }
+    th { background: #e8ecf3; font-weight: 600; }
+    .katex { font-size: 1.04em; }
+    .katex-display { margin: 0.8rem 0; padding: 0.1rem 0; break-inside: avoid; overflow: visible; }
+    pre { background: #f3f4f7; border: 1px solid #d5d9e2; border-radius: 4px; padding: 0.6rem 0.8rem; break-inside: avoid; }
+    pre code { background: none; padding: 0; }
+    blockquote { margin: 0.8rem 0; padding: 0.4rem 0.9rem; border-left: 4px solid #e0a040; background: #fdf7ea; break-inside: avoid; }
+    figure { margin: 1rem 0; text-align: center; break-inside: avoid; }
+    figure svg { max-width: 100%; height: auto; font-family: inherit; }
+    figcaption { font-size: 0.88rem; color: #444; margin-top: 0.3rem; }
+    .doc-meta { color: #555; font-size: 0.9rem; margin: 0 0 1.5rem; }
+    @media print {
+      body { max-width: none; padding: 0; }
+      h2 { break-after: avoid; }
+    }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+</head>
+<body>
+  <article id="content"></article>
+  <script>
+    const SOURCE = "# 時刻歴応答解析 理論マニュアル\n\nStructural Toolbox の時刻歴応答解析（`stb dynamic`、GUI の「応答…」）が、どの式をどの順に解いているかをまとめたものです。実装は `classes/dynamic.py`（解析本体）と `classes/wave.py`（地震波の読み込み）にあります。固有値解析の理論マニュアル（`modal_analysis_theory.pdf`）の続きにあたり、剛性行列と質量行列の作り方はそちらと共通です。\n\n## 1. 概要\n\n- 地動加速度を受ける建物の応答を、時間を追って求めます。\n- 立体モデルをそのまま解きます。層ごとの質点に縮約したモデル（串団子モデル）は作りません。\n- 応答は**線形弾性**です。部材の塑性化は扱いません（今後の段階で追加します）。\n- 求めるのは地震動だけによる応答です。長期荷重などの静的な荷重ケースは含みません。\n- 単位は N、m、kg、s で統一しています。出力時に kN、kNm などに直します。\n\n## 2. 運動方程式\n\n地面と一緒に動く座標で見た変位（地面に対する相対変位）を $\\mathbf{u}$ とすると、運動方程式は次のとおりです。\n\n$$\\mathbf{M}\\ddot{\\mathbf{u}} + \\mathbf{C}\\dot{\\mathbf{u}} + \\mathbf{K}\\mathbf{u} = -\\mathbf{M}\\sum_{d}\\mathbf{r}_d\\,a_{g,d}(t) \\tag{1}$$\n\n- $\\mathbf{K}$：剛性行列。静的解析・固有値解析と同じもので、剛床などの多点拘束で従属自由度を消去し、支点の自由度を切り離したものです。\n- $\\mathbf{M}$：集中質量行列。節点の並進自由度に質量を置きます。質量の決め方は固有値解析と同じです（地震用重量の荷重ケースの鉛直荷重 ÷ g と、`NMAS` の和）。\n- $\\mathbf{C}$：減衰行列（4 章）。\n- $a_{g,d}(t)$：方向 $d$（X・Y・Z）の地動加速度。$\\mathbf{r}_d$ は、全節点がその方向に 1 だけ並進する形のベクトルです。\n- 複数方向の地震動を同時に入力できます。線形なので、結果は方向ごとの応答の和に一致します。\n\n右辺は「地面が加速すると、質量に逆向きの慣性力がかかる」ことを表します。支点に載っている質量は地面と一緒に動くので、右辺にも応答にも現れません。\n\nZ 方向の地震動を入力すると、鉛直方向にも質量を置きます。水平方向だけの入力では、質量は X・Y の並進にだけ置きます（固有値解析の既定と同じ）。\n\n絶対加速度（床の応答加速度）は、相対加速度に地動加速度を足したものです。\n\n$$\\ddot{\\mathbf{u}}_{abs} = \\ddot{\\mathbf{u}} + \\sum_d \\mathbf{r}_d\\,a_{g,d}(t) \\tag{2}$$\n\n## 3. 地震動\n\n地震波は `.acc` ファイルから読みます。サンプル点の間は直線でつなぎ、記録の終わりより後は 0 とします。単位は gal（cm/s²）、m/s²、g のいずれかで、内部では m/s² に直します。`WAVE` レコードの倍率を掛けたものが $a_{g,d}(t)$ です。\n\n解析の時間刻み $\\Delta t$ が記録の刻みと違うときは、直線補間した値を使います。$\\Delta t$ のほうが粗いと記録のピークを取りこぼすので、警告を出します。\n\n## 4. 減衰\n\n減衰行列は質量行列と剛性行列の一次結合とします。\n\n$$\\mathbf{C} = \\alpha_M\\mathbf{M} + \\alpha_K\\mathbf{K} \\tag{3}$$\n\nこのとき、円振動数 $\\omega$ のモードの減衰定数は次のようになります。\n\n$$h(\\omega) = \\frac{\\alpha_M}{2\\omega} + \\frac{\\alpha_K\\,\\omega}{2} \\tag{4}$$\n\n| 種類（`DAMP` の TYPE） | 係数の決め方 |\n| --- | --- |\n| 1：剛性比例型 | $\\alpha_M = 0$、$\\alpha_K = 2h_1/\\omega_1$。基準のモードで減衰定数が $h_1$ になります。振動数に比例して大きくなるので、高次モードほど強く減衰します |\n| 2：Rayleigh 型 | 2 つの振動数 $\\omega_1$、$\\omega_2$ で減衰定数が $h_1$、$h_2$ になるように決めます（式 5） |\n| 0：なし | $\\mathbf{C} = \\mathbf{0}$。警告を出します |\n\n$$\\alpha_M = \\frac{2\\omega_1\\omega_2\\,(h_1\\omega_2 - h_2\\omega_1)}{\\omega_2^2 - \\omega_1^2},\\qquad \\alpha_K = \\frac{2\\,(h_2\\omega_2 - h_1\\omega_1)}{\\omega_2^2 - \\omega_1^2} \\tag{5}$$\n\n基準の振動数は、固有値解析で求めたモード（次数で指定）か、直接与えた周期から決めます。そのため、時刻歴応答解析は最初に同じ系の固有値解析を行います。結果ファイルには、各モードが実際に受ける減衰定数（式 4 の値）を出します。\n\n> **Rayleigh 型の基準の選び方。** 建物の 1 次と 2 次は、X 方向と Y 方向の 1 次モードで、周期がほとんど同じことがよくあります。2 つの基準が同じ振動数だと式 (5) が解けないので、エラーにします。1 次と、もっと高い次数（たとえば 4 次）を基準にしてください。\n\n## 5. 時間積分（Newmark-β 法）\n\n時刻 $t_n$ の変位・速度・加速度を $\\mathbf{u}_n$、$\\mathbf{v}_n$、$\\mathbf{a}_n$ とし、次の時刻 $t_{n+1} = t_n + \\Delta t$ の値を求めます。Newmark-β 法は、次の 2 式を仮定します。\n\n$$\\mathbf{u}_{n+1} = \\mathbf{u}_n + \\Delta t\\,\\mathbf{v}_n + \\Delta t^2\\left[\\left(\\tfrac12 - \\beta\\right)\\mathbf{a}_n + \\beta\\,\\mathbf{a}_{n+1}\\right] \\tag{6}$$\n\n$$\\mathbf{v}_{n+1} = \\mathbf{v}_n + \\Delta t\\left[(1-\\gamma)\\,\\mathbf{a}_n + \\gamma\\,\\mathbf{a}_{n+1}\\right] \\tag{7}$$\n\nこのプログラムは $\\beta = 1/4$、$\\gamma = 1/2$（平均加速度法）を使います。1 ステップの間、加速度を両端の平均で一定とみなすことに相当します。\n\n- **無条件安定**：時間刻みをいくら大きくしても発散しません。\n- **数値減衰なし**：計算によって振幅が減ることはありません（周期がわずかに伸びる誤差だけが出ます）。\n\n式 (6) を $\\mathbf{a}_{n+1}$ について解き、式 (7) とともに時刻 $t_{n+1}$ の運動方程式に代入すると、変位 $\\mathbf{u}_{n+1}$ だけの連立一次方程式になります。\n\n$$\\mathbf{a}_{n+1} = \\frac{1}{\\beta\\Delta t^2}(\\mathbf{u}_{n+1} - \\mathbf{u}_n) - \\frac{1}{\\beta\\Delta t}\\mathbf{v}_n - \\left(\\frac{1}{2\\beta} - 1\\right)\\mathbf{a}_n \\tag{8}$$\n\n$$\\underbrace{\\left(\\frac{1}{\\beta\\Delta t^2}\\mathbf{M} + \\frac{\\gamma}{\\beta\\Delta t}\\mathbf{C} + \\mathbf{K}\\right)}_{\\hat{\\mathbf{K}}}\\,\\Delta\\mathbf{u} = \\mathbf{p}_{n+1} - \\mathbf{M}\\mathbf{a}^{*} - \\mathbf{C}\\mathbf{v}^{*} - \\mathbf{f}(\\mathbf{u}_n) \\tag{9}$$\n\nここで $\\mathbf{p}_{n+1}$ は式 (1) の右辺、$\\mathbf{f}(\\mathbf{u})$ は復元力（線形では $\\mathbf{K}\\mathbf{u}$）、$\\mathbf{a}^{*}$ と $\\mathbf{v}^{*}$ は $\\mathbf{u}_{n+1} = \\mathbf{u}_n$ と仮に置いたときの式 (8)・(7) の値です。$\\mathbf{u}_{n+1} = \\mathbf{u}_n + \\Delta\\mathbf{u}$ と更新します。\n\n- 線形では $\\hat{\\mathbf{K}}$ が全ステップで同じなので、LU 分解は最初の 1 回だけです。各ステップは前進・後退代入で済みます。\n- 質量のない自由度（回転や、質量を置いていない節点）があっても、$\\hat{\\mathbf{K}}$ に $\\mathbf{K}$ が入っているので解けます。\n- 支点の自由度は静的解析と同じ方法で切り離してあり、変位は 0 のままです。\n\nプログラムは式 (9) を「残差が 0 になるまで繰り返す」形（Newton 法）で書いてあります。線形では 1 回で厳密に解けます。復元力 $\\mathbf{f}$ と接線剛性を取り出す窓口を分けてあるので、弾塑性解析ではこの 2 つを差し替えるだけで同じ積分を使えます。\n\n### 5.1 初期状態\n\n$t = 0$ では静止しているとします（$\\mathbf{u}_0 = \\mathbf{v}_0 = \\mathbf{a}_0 = \\mathbf{0}$）。記録の最初の値が 0 でないときは、このままでは $t = 0$ でつり合いが成り立ちません。そこで、記録の前に「0 から最初の値まで直線で立ち上がる 1 ステップ」を足して解き始めます。\n\n### 5.2 時間刻みの目安\n\n平均加速度法は安定ですが、精度は時間刻みで決まります。周期 $T$ の振動に対する周期の伸びは、およそ次のとおりです。\n\n$$\\frac{\\Delta T}{T} \\approx \\frac{1}{3}\\left(\\frac{\\pi\\,\\Delta t}{T}\\right)^2 \\tag{10}$$\n\n$\\Delta t = T/20$ で約 0.8 %、$T/50$ で約 0.13 % です。時間刻みが 1 次周期の 1/20 より長いときは警告を出します。高次モードの応答まで見たいときは、その周期に対して同じ目安を当てはめてください。誤差は $\\Delta t^2$ に比例します（検証例 8.2）。\n\n## 6. 結果の求め方\n\n### 6.1 節点の応答\n\nステップごとの変位・速度・加速度を、多点拘束の変換 $\\mathbf{u}_{full} = \\mathbf{T}\\mathbf{u}$ で全自由度に戻します。節点ごとに、相対変位・相対速度・絶対加速度（式 2）の最大絶対値を記録します。\n\n### 6.2 部材端力\n\n各ステップの節点変位から、静的解析と同じ式で部材端力を求めます。\n\n$$\\mathbf{f}_e = \\mathbf{k}_e\\,\\mathbf{T}_e\\,\\mathbf{u}_e \\tag{11}$$\n\n$\\mathbf{k}_e$ は部材の剛性行列（材端ばねを含む）、$\\mathbf{T}_e$ は座標変換です。符号の約束は静的解析の結果（`EFRC`）と同じです。全部材について最大値と最小値（包絡）を記録し、指定した部材は時刻歴も記録します。\n\n### 6.3 ベースシア\n\nベースシアは、慣性力の総和として求めます。\n\n$$V_d(t) = -\\sum_i m_i\\,\\ddot{u}_{abs,i,d}(t) \\tag{12}$$\n\n和は、支点で止められていない自由度の質量について取ります。減衰が剛性比例型か無減衰なら、これは支点反力の総和に等しくなります。Rayleigh 型の質量比例の項（$\\alpha_M\\mathbf{M}$）は、地面と一緒に動く空間に対するダッシュポットにあたるので、その分だけ支点反力の総和とは違います。\n\nベースシア係数は $|V_d|_{max} / (M_d\\,g)$ で、$M_d$ は自由な自由度の質量の合計です。\n\n### 6.4 層ごとの応答\n\n床の高さ（レベル）を与えると、層ごとの応答を出します。レベル $i$ の高さから次のレベルの手前までにある節点を、レベル $i$ に属するとします。\n\n- **層せん断力**：そのレベル以上にある質量の慣性力の和（式 12 を、レベル以上の節点について取ったもの）。レベル $i$ の直下の層のせん断力にあたります。\n- **変位**：レベルに属する節点の変位の、質量による重み付き平均。\n- **層間変形角**：$(D_i - D_{i-1}) / (z_i - z_{i-1})$。最下層は、いちばん低い支点の高さから測ります。\n\nレベルは `DLVL` レコードか `--levels` で与えます。指定がなく、モデルと同じ場所にプロジェクトファイルがあれば、その層の上端を使います。\n\n### 6.5 エネルギー\n\n式 (1) に速度を掛けて時間で積分すると、エネルギーのつり合いが得られます。\n\n$$\\underbrace{\\tfrac12\\dot{\\mathbf{u}}^T\\mathbf{M}\\dot{\\mathbf{u}}}_{E_K} + \\underbrace{\\int\\dot{\\mathbf{u}}^T\\mathbf{C}\\dot{\\mathbf{u}}\\,dt}_{E_D} + \\underbrace{\\int\\mathbf{f}^T d\\mathbf{u}}_{E_S} = \\underbrace{\\int\\mathbf{p}^T d\\mathbf{u}}_{E_I} \\tag{13}$$\n\n積分は、ステップ両端の力の平均に変位の増分を掛けて求めます（台形則）。平均加速度法ではこの式が各ステップで厳密に成り立つので、つり合いの誤差は計算の健全性の確認になります。結果ファイルの見出しに、$|E_I - E_K - E_D - E_S|$ の最大値を $E_I$ の最大値で割ったものを出します。正常な計算では丸め誤差の程度（$10^{-10}$ 前後）です。\n\nここでのエネルギーは相対座標で測ったものです（運動エネルギーは相対速度によるもの）。\n\n## 7. 出力レコードと式の対応\n\n| レコード | 内容 | 対応する式 |\n| --- | --- | --- |\n| `MODE` | 固有周期と、各モードが受ける減衰定数 | 式 (4) |\n| `BSMX` | ベースシアの最大値、その時刻、ベースシア係数 | 式 (12) |\n| `LVMX` | レベルごとの層せん断力・変位・層間変形角の最大値 | 6.4 節 |\n| `NMAX` | 節点ごとの最大相対変位・最大相対速度・最大絶対加速度 | 式 (2) |\n| `EMAX` `EMIN` | 部材端力の包絡 | 式 (11) |\n| `THBS` | 地動加速度とベースシアの時刻歴 | 式 (12) |\n| `THND` `THEL` | 指定した節点・部材の時刻歴 | 式 (2)、(11) |\n| `THEN` | エネルギーの時刻歴 | 式 (13) |\n\n## 8. 検証例\n\nいずれも `tests/test_dynamic.py` に入っているものです。\n\n### 8.1 1 質点系：厳密解との比較\n\n長さ 2 m の片持ち梁の先端に 2 t の質量を置いたモデル（$\\omega = 87.34$ rad/s、$T = 0.0719$ s）に、減衰する正弦波の地動を入力しました。比較の相手は、区間ごとに直線の入力に対する 1 質点系の厳密解（Nigam–Jennings の漸化式）で、時間積分とは独立に計算したものです。\n\n| 減衰定数 | 変位の誤差 | 速度の誤差 | 絶対加速度の誤差 |\n| --- | --- | --- | --- |\n| 0.02、0.05、0.20 | 0.2 % 以下 | 0.2 % 以下 | 0.2 % 以下 |\n\n（$\\Delta t = 0.0005$ s、誤差は全時刻の差の最大値を応答の最大値で割ったもの）\n\n### 8.2 時間刻みと誤差\n\n同じモデルで時間刻みを 0.004、0.002、0.001 s と半分にしていくと、誤差はそのたびに約 1/4 になりました。誤差が $\\Delta t^2$ に比例することの確認です。\n\n### 8.3 自由振動\n\n短いパルスを与えたあとの自由振動で、ゼロクロスの間隔から求めた周期は減衰固有周期 $2\\pi/(\\omega\\sqrt{1-h^2})$ と 0.1 % 以内で一致し、隣り合うピークの比から求めた対数減衰率は $2\\pi h/\\sqrt{1-h^2}$ と 1 % 以内で一致しました。\n\n### 8.4 2 質点系：モード重ね合わせとの比較\n\n高さ 3 m に 3 t、6 m に 2 t を置いた柱で、直接積分の結果を、モードごとに厳密解を求めて足し合わせた結果と比べました。剛性比例型減衰では、$i$ 次モードの減衰定数が $h\\,\\omega_i/\\omega_1$ になります。2 つの節点の変位は 0.5 % 以内、ベースシアは 1 % 以内で一致しました。\n\n### 8.5 部材端力とベースシア\n\n無減衰の 1 質点系で、ベースシアはばね力 $k\\,u$ と一致し、部材のせん断力も同じ値、固定端のモーメントはせん断力 × 長さになりました。最大変位の時刻の部材端力は、同じたわみを生じる静的荷重をかけたときの静的解析の結果と一致しました。\n\n### 8.6 エネルギーのつり合い\n\n1 質点系と 2 質点系では、つり合いの誤差は $10^{-9}$ 以下でした。剛床のあるサンプルモデルでも $10^{-8}$ 以下でした。記録が 0 から始まらない場合（5.1 節）も同じです。\n\n### 8.7 重ね合わせ\n\nX と Y の地震動を同時に入力した結果は、別々に入力した結果の和と一致しました。倍率 2 の結果は、倍率 1 の結果の 2 倍と一致しました。\n\n## 9. 前提と適用範囲\n\n- **線形弾性**です。剛性は解析の間じゅう一定です。\n- **微小変形**です。P-Δ 効果は入っていません。\n- 入力は**全支点に同じ地動**です。支点ごとに違う地動（位相差入力）は扱いません。\n- 質量は**集中質量**で、節点の回転慣性は入れていません（剛床の回転慣性は、剛床の拘束を通して自動的に入ります）。\n- 減衰は式 (3) の形だけです。モードごとに減衰定数を指定する形や、部材ごとの減衰は扱いません。\n- 部材の途中の荷重は含まれないので、部材の中間の曲げモーメントは材端力からの直線分布です。\n- 地震動と長期荷重を組み合わせた断面力は出しません。必要なら、静的解析の結果と別途組み合わせてください。\n\n## 10. 記号\n\n| 記号 | 意味 | 単位 |\n| --- | --- | --- |\n| $\\mathbf{u}$、$\\mathbf{v}$、$\\mathbf{a}$ | 相対変位、相対速度、相対加速度 | m、m/s、m/s² |\n| $\\mathbf{M}$、$\\mathbf{C}$、$\\mathbf{K}$ | 質量、減衰、剛性の行列 | kg、N·s/m、N/m |\n| $a_{g,d}$ | 方向 $d$ の地動加速度 | m/s² |\n| $\\mathbf{r}_d$ | 方向 $d$ に全節点が 1 並進する形 | — |\n| $\\mathbf{p}$ | 等価な外力（式 1 の右辺） | N |\n| $\\mathbf{f}$ | 復元力 | N |\n| $\\alpha_M$、$\\alpha_K$ | 減衰行列の係数 | 1/s、s |\n| $h$ | 減衰定数 | — |\n| $\\omega$、$T$ | 円振動数、周期 | rad/s、s |\n| $\\Delta t$ | 時間刻み | s |\n| $\\beta$、$\\gamma$ | Newmark 法の係数（1/4、1/2） | — |\n| $V_d$ | ベースシア | N |\n| $E_I$、$E_K$、$E_D$、$E_S$ | 入力、運動、減衰、ひずみのエネルギー | J |\n";
+    const VERSION = "v2.0.3";
+
+    // Markdown would eat the underscores and backslashes of the formulas, so
+    // they are swapped for placeholders first and rendered afterwards.
+    const formulas = [];
+    function stash(tex, display) {
+      formulas.push({ tex: tex, display: display });
+      return "@@MATH" + (formulas.length - 1) + "@@";
+    }
+    let text = SOURCE.replace(/\$\$([\s\S]+?)\$\$/g, (m, tex) => "\n\n" + stash(tex, true) + "\n\n");
+    text = text.replace(/\$([^$\n]+?)\$/g, (m, tex) => stash(tex, false));
+
+    let html = marked.parse(text, { gfm: true });
+    html = html.replace(/@@MATH(\d+)@@/g, (m, i) => {
+      const f = formulas[Number(i)];
+      return katex.renderToString(f.tex, { displayMode: f.display, throwOnError: false });
+    });
+    const content = document.getElementById("content");
+    content.innerHTML = html;
+
+    const meta = document.createElement("p");
+    meta.className = "doc-meta";
+    meta.textContent = "Structural Toolbox " + VERSION;
+    content.querySelector("h1").after(meta);
+    document.documentElement.dataset.rendered = "1";
+  </script>
+</body>
+</html>

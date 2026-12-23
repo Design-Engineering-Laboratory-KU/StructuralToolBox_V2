@@ -5,6 +5,7 @@ import signal
 import socket
 import threading
 import time
+from typing import Optional
 
 from stb_gui.browser import open_gui_browser
 from stb_gui.file_dialog import choose_dat_file
@@ -194,6 +195,61 @@ def create_app(default_model=None, watch_client=False, exit_with_browser=None):
         except ValueError as ex:
             raise HTTPException(status_code=400, detail=str(ex))
         return JSONResponse(data)
+
+    @app.get("/api/dynamic/defaults")
+    def api_dynamic_defaults(
+        path: str = Query(..., description="Relative path under project root"),
+    ):
+        from stb_gui.dynamic_view import dynamic_defaults
+
+        try:
+            return JSONResponse(dynamic_defaults(path))
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex))
+
+    @app.get("/api/dynamic")
+    def api_dynamic(
+        path: str = Query(..., description="Relative path under project root"),
+        wx: str = Query("", description=".acc file for X, relative to the model"),
+        wy: str = Query("", description=".acc file for Y"),
+        wz: str = Query("", description=".acc file for Z"),
+        sx: float = Query(1.0, description="Scale of the X ground motion"),
+        sy: float = Query(1.0),
+        sz: float = Query(1.0),
+        dt: Optional[float] = Query(None, description="Time step [s]"),
+        duration: Optional[float] = Query(None, description="Duration [s]"),
+        dtype: int = Query(1, description="Damping: 0 none, 1 stiffness, 2 Rayleigh"),
+        h1: float = Query(0.05),
+        h2: Optional[float] = Query(None),
+        mode1: int = Query(1),
+        mode2: int = Query(2),
+        node: Optional[int] = Query(None, description="Node whose history is returned"),
+        mass_lc: str = Query("auto"),
+    ):
+        from stb_gui.dynamic_view import build_dynamic_view
+
+        try:
+            for name, value in (("dt", dt), ("duration", duration)):
+                if value is not None and not value > 0.0:
+                    raise ValueError(name + " must be positive")
+            data = build_dynamic_view(
+                path, [(wx, sx), (wy, sy), (wz, sz)], dt=dt, duration=duration,
+                damping_type=dtype, h1=h1, h2=h2, mode1=mode1, mode2=mode2,
+                node=node, mass_lc=mass_lc,
+            )
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex))
+        return JSONResponse(data)
+
+    @app.get("/api/dynamic/text")
+    def api_dynamic_text(key: str = Query(..., description="key of the last run")):
+        from stb_gui.dynamic_view import last_result_text
+
+        txt = last_result_text(key)
+        if txt is None:
+            raise HTTPException(status_code=404, detail="Result is gone; run the analysis again")
+        from fastapi.responses import PlainTextResponse
+        return PlainTextResponse(txt, media_type="text/plain; charset=utf-8")
 
     @app.get("/api/input")
     def api_input(

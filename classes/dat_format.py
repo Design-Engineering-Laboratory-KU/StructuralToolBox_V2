@@ -109,6 +109,18 @@ NMAS_FMTS = [">6", ">10"]
 NMAS_NAMES = ["NODE", "MASS"]
 NMAS_UNITS = ["", "t"]
 
+DYNA_FMTS = [">8", ">8", ">8"]
+DYNA_NAMES = ["DT", "TEND", "SNAP"]
+DYNA_UNITS = ["s", "s", "s"]
+
+DAMP_FMTS = [">4", ">8", ">8", ">6", ">6", ">8", ">8"]
+DAMP_NAMES = ["TYPE", "H1", "H2", "MODE1", "MODE2", "T1", "T2"]
+DAMP_UNITS = ["", "", "", "", "", "s", "s"]
+
+WAVE_FMTS = [">4", ">24", ">8"]
+WAVE_NAMES = ["DIR", "FILE", "SCALE"]
+WAVE_UNITS = ["", "", ""]
+
 ELOD_FMTS = [">6", ">4", ">4", ">8", ">8", ">8", ">8", ">8", ">8", ">6", ">6"]
 ELOD_NAMES = ["ELEM", "LC", "EG", "WXi", "WYi", "WZi", "WXj", "WYj", "WZj", "T0", "T1"]
 ELOD_UNITS = ["", "", "", "kN/m", "kN/m", "kN/m", "kN/m", "kN/m", "kN/m", "-", "-"]
@@ -266,6 +278,47 @@ SECTION_HEADERS: dict[str, list[str]] = {
         header_line("PLOD", PLOD_FMTS, PLOD_NAMES),
         unit_line("PLOD", PLOD_FMTS, PLOD_UNITS),
     ],
+    "DYNA": [
+        "# --- TIME HISTORY SETTINGS(DYNA) ---",
+        header_line("DYNA", DYNA_FMTS, DYNA_NAMES),
+        unit_line("DYNA", DYNA_FMTS, DYNA_UNITS),
+        *_notes(
+            "#   DT: integration step, TEND: duration, SNAP: interval of stored shapes",
+            "#   Blank = taken from the ground motion (DT, TEND) or 0.02 s (SNAP)",
+        ),
+    ],
+    "DAMP": [
+        "# --- DAMPING(DAMP) ---",
+        header_line("DAMP", DAMP_FMTS, DAMP_NAMES),
+        unit_line("DAMP", DAMP_FMTS, DAMP_UNITS),
+        *_notes(
+            "#   TYPE: 0=NONE  1=STIFFNESS PROPORTIONAL (H1 at MODE1)",
+            "#         2=RAYLEIGH (H1 at MODE1, H2 at MODE2)",
+            "#   T1, T2: reference periods used instead of MODE1, MODE2 when given",
+        ),
+    ],
+    "WAVE": [
+        "# --- GROUND MOTION(WAVE) ---",
+        header_line("WAVE", WAVE_FMTS, WAVE_NAMES),
+        unit_line("WAVE", WAVE_FMTS, WAVE_UNITS),
+        *_notes(
+            "#   DIR: 0=X  1=Y  2=Z;  FILE: .acc file, relative to this file",
+        ),
+    ],
+    "DLVL": [
+        "# --- LEVELS FOR THE LEVEL RESPONSE(DLVL) ---",
+        "# DLVL, Z, Z, ...",
+        *_notes(
+            "#   Floor elevations (m): storey shear and drift are reported per level",
+        ),
+    ],
+    "DOUT": [
+        "# --- TIME HISTORY OUTPUT(DOUT) ---",
+        "# DOUT, TYPE, ID, ID, ...",
+        *_notes(
+            "#   TYPE: 0=NODE  1=ELEMENT;  histories are recorded for these ids",
+        ),
+    ],
     "NMAS": [
         "# --- NODAL MASS(NMAS) ---",
         header_line("NMAS", NMAS_FMTS, NMAS_NAMES),
@@ -335,6 +388,11 @@ def example_line(key: str) -> str:
         "LCMB": record_line("LCMB", [">6", ">10", ">6", ">6", ">6", ">6"], [2, "EX(+)", 2.0, 0, 1.0, 1]),
         "PLOD": record_line("PLOD", PLOD_FMTS, [1, 0, 0.0, 0.0, -5.0, 0.0, 0.0, 0.0]),
         "NMAS": record_line("NMAS", NMAS_FMTS, [1, 2.0]),
+        "DYNA": record_line("DYNA", DYNA_FMTS, [0.01, 30.0, 0.02]),
+        "DAMP": record_line("DAMP", DAMP_FMTS, [1, 0.05, "", 1, "", "", ""]),
+        "WAVE": record_line("WAVE", WAVE_FMTS, [0, "wave_x.acc", 1.0]),
+        "DOUT": "DOUT,    0,      1",
+        "DLVL": "DLVL,      3.0,      6.0",
         "ELOD": record_line("ELOD", ELOD_FMTS, [0, 0, 0, 0.0, 0.0, -10.0, 0.0, 0.0, -10.0]),
         "EPLD": record_line("EPLD", EPLD_FMTS, [0, 0, 1, 0.0, 0.0, -10.0, 0.5]),
         "ALOD": record_line("ALOD", ALOD_FMTS, [0, 0.0, 0.0, -5.0, 0, 1, 2, 3]),
@@ -360,6 +418,9 @@ RECORD_FMTS: dict[str, list[str]] = {
     "LNME": LNME_FMTS,
     "PLOD": PLOD_FMTS,
     "NMAS": NMAS_FMTS,
+    "DYNA": DYNA_FMTS,
+    "DAMP": DAMP_FMTS,
+    "WAVE": WAVE_FMTS,
     "ELOD": ELOD_FMTS,
     "EPLD": EPLD_FMTS,
     "ALOD": ALOD_FMTS,
@@ -458,6 +519,9 @@ NAME_ROWS: dict[str, list[str]] = {
     "LNME": LNME_NAMES,
     "PLOD": PLOD_NAMES,
     "NMAS": NMAS_NAMES,
+    "DYNA": DYNA_NAMES,
+    "DAMP": DAMP_NAMES,
+    "WAVE": WAVE_NAMES,
     "ELOD": ELOD_NAMES,
     "EPLD": EPLD_NAMES,
     "ALOD": ALOD_NAMES,
@@ -478,6 +542,9 @@ UNIT_ROWS: dict[str, list[str]] = {
     "EJNT": EJNT_UNITS,
     "PLOD": PLOD_UNITS,
     "NMAS": NMAS_UNITS,
+    "DYNA": DYNA_UNITS,
+    "DAMP": DAMP_UNITS,
+    "WAVE": WAVE_UNITS,
     "ELOD": ELOD_UNITS,
     "EPLD": EPLD_UNITS,
     "ALOD": ALOD_UNITS,

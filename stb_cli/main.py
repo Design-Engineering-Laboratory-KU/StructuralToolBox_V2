@@ -200,6 +200,114 @@ def _parse_mass_load_cases(text):
     return factors
 
 
+def _parse_wave_args(values):
+    """['x=file.acc', 'y=wave.acc:1.5'] -> {0: ('file.acc', 1.0), 1: (...)}."""
+
+    waves = {}
+    for value in values:
+        key, sep, rest = str(value).partition("=")
+        key = key.strip().lower()
+        if not sep or key not in ("x", "y", "z") or not rest.strip():
+            raise ValueError(value)
+        fname, scale = rest.strip(), 1.0
+        # A scale follows the last colon (a Windows drive letter has one too).
+        head, colon, tail = rest.strip().rpartition(":")
+        if colon and head:
+            try:
+                scale = float(tail)
+                fname = head
+            except ValueError:
+                pass
+        direction = "xyz".index(key)
+        if direction in waves:
+            raise ValueError(value)
+        waves[direction] = (fname, scale)
+    return waves
+
+
+def cmd_dynamic(args):
+    _ensure_project_root_on_path()
+    from stb_engine import parse_input, dynamic_model, format_dynamic_results
+    from stb_engine.errors import StbParseError, StbSolveError
+
+    try:
+        mass_load_cases = _parse_mass_load_cases(args.mass_lc)
+    except ValueError:
+        _stderr("Invalid --mass-lc: " + str(args.mass_lc))
+        return EXIT_INPUT
+    try:
+        waves = _parse_wave_args(args.wave)
+    except ValueError as ex:
+        _stderr("Invalid --wave (use x=file.acc[:scale]): " + str(ex))
+        return EXIT_INPUT
+    for name, value in (("--dt", args.dt), ("--duration", args.duration)):
+        if value is not None and not value > 0.0:
+            _stderr(name + " must be positive")
+            return EXIT_INPUT
+    if args.damping is not None and args.damping < 0.0:
+        _stderr("--damping must be zero or positive")
+        return EXIT_INPUT
+    levels = None
+    if args.levels is not None:
+        try:
+            levels = [float(v) for v in args.levels.split(",") if v.strip() != ""]
+        except ValueError:
+            _stderr("Invalid --levels (use e.g. 3.0,6.0): " + str(args.levels))
+            return EXIT_INPUT
+
+    try:
+        lines = _read_lines(args.input)
+        mdl = parse_input(lines)
+        mdl.filepath = os.path.abspath(args.input)
+    except IOError as ex:
+        _stderr(str(ex))
+        return EXIT_INPUT
+    except StbParseError as ex:
+        _stderr("Parse error: " + str(ex))
+        return EXIT_INPUT
+
+    try:
+        res = dynamic_model(
+            mdl,
+            # Paths typed on the command line are relative to where it runs.
+            waves={d: (os.path.abspath(f), s) for d, (f, s) in waves.items()} or None,
+            dt=args.dt,
+            duration=args.duration,
+            damping=args.damping,
+            mass_load_cases=mass_load_cases,
+            vertical=args.vertical,
+            levels=levels,
+        )
+        txt = format_dynamic_results(mdl, histories=not args.no_history)
+    except StbSolveError as ex:
+        _stderr("Analysis error: " + str(ex))
+        return EXIT_SOLVE
+
+    if not args.quiet:
+        for w in res.warnings:
+            _stderr("Warning: " + w)
+
+    if args.verbose:
+        print("Time-history analysis: " + args.input)
+        print("  steps:      {0} x {1:g} s".format(res.num_steps, res.dt))
+        print("  T1:         {0:.5f} s".format(res.modal.periods[0]))
+
+    if args.output != None:
+        out_path = args.output
+        out_dir = os.path.dirname(os.path.abspath(out_path))
+        if out_dir != "" and not os.path.isdir(out_dir):
+            os.makedirs(out_dir)
+        f = open(out_path, "w")
+        f.write(txt)
+        f.close()
+        if args.verbose:
+            print("  written:    " + out_path)
+    else:
+        sys.stdout.write(txt)
+
+    return EXIT_OK
+
+
 def cmd_modal(args):
     _ensure_project_root_on_path()
     from stb_engine import parse_input, modal_model, format_modal_results
@@ -386,6 +494,47 @@ def _build_parser():
         help="Put the mass on the vertical (Z) translation too",
     )
     p_mod.set_defaults(func=cmd_modal)
+
+    p_dyn = sub.add_parser(
+        "dynamic",
+        parents=[common],
+        help="Run time-history response analysis (ground acceleration input)",
+    )
+    p_dyn.add_argument("input", help="Input model file")
+    p_dyn.add_argument(
+        "-o", "--output",
+        help="Output results file (.dyn; default: stdout)",
+    )
+    p_dyn.add_argument(
+        "--wave", action="append", default=[], metavar="DIR=FILE[:SCALE]",
+        help="Ground motion, e.g. x=elcentro.acc or y=wave.acc:1.5 "
+             "(repeat for more directions; replaces the WAVE records)",
+    )
+    p_dyn.add_argument("--dt", type=float, help="Integration time step in s (default: DYNA record, else the wave's)")
+    p_dyn.add_argument("--duration", type=float, help="Duration in s (default: DYNA record, else the longest wave)")
+    p_dyn.add_argument(
+        "--damping", type=float, metavar="H",
+        help="Damping ratio for stiffness-proportional damping at the first "
+             "mode (replaces the DAMP record)",
+    )
+    p_dyn.add_argument(
+        "--mass-lc", default="auto",
+        help="Load cases whose vertical loads become mass, as for 'modal'",
+    )
+    p_dyn.add_argument(
+        "--vertical", action="store_true",
+        help="Put the mass on the vertical (Z) translation too",
+    )
+    p_dyn.add_argument(
+        "--levels", metavar="Z1,Z2,...",
+        help="Floor elevations in m for the level response (storey shear and "
+             "drift). Default: the DLVL record, else the project file's storeys",
+    )
+    p_dyn.add_argument(
+        "--no-history", action="store_true",
+        help="Write the maximum values only, without the time histories",
+    )
+    p_dyn.set_defaults(func=cmd_dynamic)
 
     if importlib.util.find_spec("stb_cli.full_commands") is not None:
         importlib.import_module("stb_cli.full_commands").register(sub, common)

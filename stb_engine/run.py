@@ -68,6 +68,31 @@ def _project_seismic_settings(mdl):
         return None
 
 
+def _project_story_levels(mdl):
+    """Floor elevations from the storeys of the project file next to the model.
+
+    The top of each storey is a level, so the shear and drift reported for a
+    level are those of that storey. Empty without a project file (and in the
+    Simple edition, which has no project layer).
+    """
+
+    path = getattr(mdl, "filepath", None)
+    if not path:
+        return []
+    try:
+        from stb_project.schema import load_project_for_dat
+
+        project = load_project_for_dat(path)
+        if project is None:
+            return []
+        tops = sorted({round(float(s.elevation) + float(s.height), 6)
+                       for s in project.stories if float(s.height) > 0.0})
+        top_z = max(float(n.z) for n in mdl.nds)
+        return [z for z in tops if z <= top_z + 1.0e-2]
+    except Exception:
+        return []
+
+
 def resolve_mass_load_cases(mdl):
     """Load cases whose vertical loads define the mass, as ({lc: factor}, notes).
 
@@ -129,6 +154,107 @@ def modal_model(mdl, num_modes=6, mass_load_cases="auto", vertical=False):
 
     mdl.modal.warnings = notes + list(mdl.modal.warnings)
     return mdl.modal
+
+
+def dynamic_model(mdl, waves=None, dt=None, duration=None, damping=None,
+                  mass_load_cases="auto", vertical=False,
+                  out_nodes=None, out_elems=None, snapshot_dt=None, base_dir=None,
+                  levels=None):
+    """Run the time-history analysis on the model; the result is ``mdl.dynamic``.
+
+    Arguments left as None are taken from the model's DYNA, DAMP, WAVE and
+    DOUT records.
+    waves: {direction: wave} or {direction: (wave, scale)} with direction 0, 1,
+        2 or "x", "y", "z", and wave an .acc file path or a GroundMotion.
+    damping: a DampingSpec, or a damping ratio for stiffness-proportional
+        damping at the first mode.
+    base_dir: folder that relative .acc paths refer to (default: the folder of
+        the model file).
+    mass_load_cases, vertical: as for modal_model.
+    levels: floor elevations [m] for the level response (storey shear, drift).
+        None takes the DLVL record, else the storeys of the project file next
+        to the model, if there is one.
+    """
+
+    import os
+
+    from classes.dynamic import DampingSpec, DynamicSolve, DAMPING_STIFFNESS
+    from classes.wave import read_ground_motion
+
+    settings = getattr(mdl, "dyna", None)
+    notes = []
+    try:
+        if base_dir is None:
+            path = getattr(mdl, "filepath", None)
+            base_dir = os.path.dirname(os.path.abspath(path)) if path else os.getcwd()
+
+        if waves is None:
+            waves = {d: (f, s) for d, f, s in (settings.waves if settings else [])}
+        resolved = {}
+        for direction, spec in dict(waves).items():
+            if isinstance(direction, str):
+                key = direction.strip().lower()
+                if key not in ("x", "y", "z"):
+                    raise ValueError("Ground motion direction must be x, y or z")
+                direction = "xyz".index(key)
+            wave, scale = spec if isinstance(spec, (tuple, list)) else (spec, 1.0)
+            # Told apart by what they can do: the core modules are importable
+            # under two names (classes.wave and wave), so a class check can fail.
+            if not hasattr(wave, "sample"):
+                fname = str(wave)
+                if not os.path.isabs(fname):
+                    fname = os.path.join(base_dir, fname)
+                wave = read_ground_motion(fname)
+            resolved[int(direction)] = (wave, float(scale))
+        if not resolved:
+            raise ValueError(
+                "No ground motion: add a WAVE record or pass --wave x=file.acc"
+            )
+
+        if damping is None and settings is not None:
+            damping = settings.damping
+        if damping is not None and not hasattr(damping, "max_mode"):
+            damping = DampingSpec(DAMPING_STIFFNESS, float(damping))
+        if dt is None and settings is not None:
+            dt = settings.dt
+        if duration is None and settings is not None:
+            duration = settings.duration
+        if snapshot_dt is None and settings is not None:
+            snapshot_dt = settings.snapshot_dt
+        if out_nodes is None:
+            out_nodes = settings.out_nodes if settings is not None else []
+        if out_elems is None:
+            out_elems = settings.out_elems if settings is not None else []
+
+        if levels is None:
+            levels = settings.levels if settings is not None and settings.levels else None
+        if levels is None:
+            levels = _project_story_levels(mdl)
+
+        if isinstance(mass_load_cases, str):
+            if mass_load_cases != "auto":
+                raise ValueError("mass_load_cases must be 'auto', a dict or None")
+            mass_load_cases, notes = resolve_mass_load_cases(mdl)
+            if not mass_load_cases and getattr(mdl, "nmass", None):
+                notes = []
+
+        DynamicSolve(
+            mdl, resolved, dt, duration, damping, mass_load_cases, vertical,
+            out_nodes, out_elems, snapshot_dt, levels,
+        )
+    except Exception as ex:
+        raise StbSolveError(str(ex))
+
+    mdl.dynamic.warnings = notes + list(mdl.dynamic.warnings)
+    return mdl.dynamic
+
+
+def format_dynamic_results(mdl, histories=True):
+    """Format the time-history result as text (the .dyn file)."""
+
+    from classes.dynamic import FormatDynamicResults
+
+    return FormatDynamicResults(mdl, histories)
 
 
 def format_modal_results(mdl):

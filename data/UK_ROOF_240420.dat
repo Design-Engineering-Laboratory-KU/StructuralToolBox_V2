@@ -27,7 +27,7 @@ MATE,      2, E65F225_ws,     6500,      433,      0.0,      0.0,       18
 #   TYPE: 0=RECT  1=CIRC  2=I  3=CHS  4=RHS
 #   DIM3,DIM4: optional; omit for types with fewer dimensions
 
-SECT,      1,         G1,      0,      0,    300.0,    120.0
+SECT,      1,         G1,      0,      0,    120.0,    300.0
 SECT,      2,         B1,      0,      0,    120.0,    120.0
 SECT,      3,         V1,      2,      0,     15.2,     15.2
 SECT,      4,         C1,      0,      0,    120.0,    120.0

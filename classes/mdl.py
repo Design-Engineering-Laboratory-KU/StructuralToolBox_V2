@@ -92,6 +92,8 @@ class Mdl:
         self.wwelems    = []  # WOOD_RATED_WALL MODEL=3 wall elements (reporting view)
         self.nmass      = []  # NMAS nodal masses (eigenvalue analysis)
         self.modal      = None  # ModalResult, set by ModalSolve
+        self.dyna       = None  # DynamicSettings (DYNA, DAMP, WAVE, DOUT records)
+        self.dynamic    = None  # DynamicResult, set by DynamicSolve
         self.input_warnings = list(_input_warnings) if _input_warnings is not None else []
         self.dassocs    = []
         self.mpcs       = []

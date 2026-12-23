@@ -493,6 +493,98 @@ The rest of the mass comes from the loads; see
 
 ---
 
+## Time-history analysis (optional)
+
+These records hold the settings of `stb dynamic`; the static and eigenvalue
+analyses ignore them. See [Time-history analysis](#time-history-analysis-stb-dynamic).
+
+### `WAVE` — ground motion
+
+```
+WAVE, DIR, FILE[, SCALE]
+```
+
+| Field | Description |
+|-------|-------------|
+| DIR | `0` = X, `1` = Y, `2` = Z (`X`, `Y`, `Z` are accepted too). One record per direction |
+| FILE | Ground acceleration file (`.acc`), relative to the folder of the `.dat` file |
+| SCALE | Factor on the accelerations (default `1.0`) |
+
+The ground motion is kept out of the `.dat` file. An `.acc` file is plain text:
+
+```
+# comment
+NAME = El Centro 1940 NS
+DT   = 0.02
+UNIT = gal
+0.0  1.2  -3.4  5.6 ...
+```
+
+| Key | Description |
+|-----|-------------|
+| `NAME` | Name shown in the results (default: the file name) |
+| `DT` | Sampling interval in s. Without it, every data line is `time, acceleration` |
+| `UNIT` | `gal` (= cm/s², default), `m/s2` or `g` |
+
+Values may be separated by blanks, commas or line breaks, any number per line.
+The record is taken as linear between samples and zero after its end.
+
+### `DAMP` — damping
+
+```
+DAMP, TYPE, H1[, H2, MODE1, MODE2, T1, T2]
+```
+
+| TYPE | Damping matrix | Fields |
+|------|----------------|--------|
+| `0` | none | — |
+| `1` | stiffness proportional, C = a·K | damping ratio `H1` at mode `MODE1` (default 1) |
+| `2` | Rayleigh, C = a·M + b·K | `H1` at `MODE1` (default 1), `H2` at `MODE2` (default 2); `H2` blank = `H1` |
+
+`T1`, `T2` (s) give the reference periods directly and replace `MODE1`,
+`MODE2`. The two references of TYPE 2 must have different periods; in a
+building the first two modes are usually the two horizontal directions, with
+almost the same period, so name a higher mode (for example `DAMP, 2, 0.03,
+0.03, 1, 4`). Without a `DAMP` record the analysis is undamped, with a warning.
+
+### `DYNA` — time step and duration
+
+```
+DYNA, DT, TEND[, SNAP]
+```
+
+| Field | Unit | Description |
+|-------|------|-------------|
+| DT | s | Integration time step. Blank = the sampling interval of the ground motion |
+| TEND | s | Duration. Blank = the length of the longest ground motion |
+| SNAP | s | Interval at which whole deformed shapes are kept (default `0.02`) |
+
+### `DLVL` — levels for the level response
+
+```
+DLVL, Z[, Z, ...]
+```
+
+Floor elevations in m. The nodes from a level up to the next one belong to
+it, and `stb dynamic` reports per level the shear of the storey below (the
+sum of the inertia forces at and above the level), the mass-weighted mean
+displacement, and the drift angle of the storey below. The first storey is
+measured from the lowest support. Without `DLVL`, the tops of the storeys of
+the project file next to the model are used when there is one (Full edition);
+otherwise no level response is written.
+
+### `DOUT` — history output
+
+```
+DOUT, TYPE, ID[, ID, ...]
+```
+
+`TYPE` `0` = nodes, `1` = elements. Time histories are written for these ids.
+Maximum values are written for every node and element regardless. Without any
+`DOUT` record the history of the highest node is written.
+
+---
+
 ## Load cases and combinations (optional)
 
 ### `LNME` — load case type (optional metadata)
@@ -655,6 +747,66 @@ From Python: `modal_model(mdl, num_modes=6, mass_load_cases="auto", vertical=Fal
 returns the result (also kept in `mdl.modal`): `periods`, `frequencies`,
 `omegas`, `participation`, `effective_mass_ratio`, `shapes`, `node_mass_kg`.
 `format_modal_results(mdl)` gives the `.eig` text.
+
+---
+
+## Time-history analysis (`stb dynamic`)
+
+```bash
+.venv/bin/stb dynamic mymodel.dat -o mymodel.dyn
+.venv/bin/stb dynamic mymodel.dat --wave x=wave.acc --wave y=wave.acc:0.5 --damping 0.05 -o mymodel.dyn
+```
+
+Solves M ü + C u̇ + K u = −M r a_g(t) for the displacement u relative to the
+ground, with the stiffness, diaphragm ties, supports and mass of the
+eigenvalue analysis (see above for where the mass comes from). The model is
+not reduced to a stick model: every node and member takes part. The response
+is linear elastic, and it is the response to the ground motion alone — member
+loads and static load cases are not included.
+
+Integration is Newmark's average acceleration method (β = 1/4), which is
+stable for any time step; accuracy needs a step of about 1/20 of the shortest
+period of interest or less, and a warning is given when the step is longer
+than 1/20 of the first period.
+
+| Option | Effect |
+|--------|--------|
+| `--wave x=FILE[:SCALE]` | Ground motion in X (`y=`, `z=` likewise; repeat the option). Replaces the `WAVE` records. Paths are relative to where the command runs |
+| `--dt`, `--duration` | Time step and duration in s (replace `DYNA`) |
+| `--damping H` | Stiffness-proportional damping with ratio H at the first mode (replaces `DAMP`) |
+| `--mass-lc`, `--vertical` | As for `stb modal`. A Z ground motion puts mass on Z by itself |
+| `--levels Z1,Z2,...` | Floor elevations for the level response (replaces `DLVL`) |
+| `--no-history` | Write the maximum values only |
+
+Output (`.dyn`, `#` lines are comments):
+
+| Record | Content |
+|--------|---------|
+| `MODE` | Natural periods and the damping ratio each mode gets |
+| `BSMX` | Largest base shear per direction, its time, and the base shear coefficient |
+| `LVMX` | Per level: largest storey shear, displacement and drift angle (when levels are given) |
+| `NMAX` | Per node: largest displacement and velocity (relative to the ground) and absolute acceleration |
+| `EMAX`, `EMIN` | Per element: envelope of the member-end forces (signs as `EFRC`) |
+| `THBS` | History of ground acceleration and base shear |
+| `THND` | History of the nodes named in `DOUT` |
+| `THEL` | History of the member-end forces of the elements named in `DOUT` |
+| `THEN` | History of input, kinetic, damping and strain energy |
+
+The base shear is minus the sum of mass × absolute acceleration over the free
+degrees of freedom. The header gives the energy balance error (largest
+imbalance divided by the largest input energy); it stays at round-off level
+for a healthy run.
+
+From Python: `dynamic_model(mdl, waves={"x": "wave.acc"}, damping=0.05)`
+returns the result (also kept in `mdl.dynamic`): `times`, `ground_acc`,
+`base_shear`, `energy`, `max_disp`, `max_vel`, `max_acc`, `elem_max`,
+`elem_min`, `node_hist`, `elem_hist`, `level_z`, `level_shear`, `level_disp`,
+`level_drift()`, `snapshot_times`, `snapshot_disps` and
+`modal` (the eigenvalue result of the same system). Arguments left out are
+taken from the records. `format_dynamic_results(mdl)` gives the `.dyn` text.
+
+`data/sample_wave.acc` is a synthetic record for trying the command out. It
+is not a recorded earthquake and not a design ground motion.
 
 ---
 

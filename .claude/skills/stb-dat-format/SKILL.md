@@ -41,6 +41,7 @@ description: Structural Toolbox の入力ファイル .dat（MATE, SECT, NODE, E
 - `ELOD` / `EPLD` の `E_G` は `0` = 部材座標、`1` = 全体座標。`ELOD` の `T0, T1` は両方書くか両方省く（`0 <= T0 < T1 <= 1`）。三角形・台形は複数の `ELOD` を重ねる。
 - `ALOD` の境界部材は閉じた三角形か四角形 1 つ（部材 3〜4 本）。
 - `NMAS` は固有値解析だけに効く質量で、荷重ではない。`stb solve` は無視する。
+- `WAVE`（地震波 `.acc` の参照：方向 0/1/2、ファイル、倍率）、`DAMP`（減衰：TYPE 0 なし / 1 剛性比例 / 2 Rayleigh）、`DYNA`（刻み・継続時間）、`DOUT`（履歴を出す節点・要素）、`DLVL`（層ごとの集計をする床の高さ）は時刻歴応答解析 `stb dynamic` の設定。静的解析・固有値解析は無視する。地震波そのものは `.dat` に書かず、`.acc`（`DT`、`UNIT` = gal / m/s2 / g、値の並び）に置く。
 - `LNME` の TYPE: 1 DL, 2 LL, 3 LL(E), 4 S, 5 W, 6 E, 7 custom（LABEL 必須）。固有値解析の質量は既定で TYPE 1 と 3 から取る。
 - `DIAP` の `HMAX`、`DCON` の `SPACING` は記録だけで解析に使われない。`DOPN`（開口）も読むだけで、開口は解析に反映されない（警告が出る）。
 - `WWLL` の `MODEL`: 0 等価ブレース、1 せん断パネル、3 壁エレメント（`MAT`, `T` 必須）。2 は予約。
@@ -51,6 +52,7 @@ description: Structural Toolbox の入力ファイル .dat（MATE, SECT, NODE, E
 | --- | --- |
 | `.out`（`stb solve`） | `SPRP` 断面性能、`NDSP` 変位、`REAC` 反力、`EFRC` 部材端力、`EWLD` 部材荷重の区間（断面力図用。`T0 = T1` の行は `EPLD`） |
 | `.eig`（`stb modal`） | `MODE` 周期・刺激係数・有効質量比、`MASS` 節点質量、`MSHP` モード形 |
+| `.dyn`（`stb dynamic`） | `BSMX` 最大ベースシア、`LVMX` 層ごとの最大（層せん断力・変位・層間変形角）、`NMAX` 節点の最大応答、`EMAX` / `EMIN` 部材端力の包絡、`THBS` / `THND` / `THEL` / `THEN` 時刻歴 |
 
 ## レコードや列を追加・変更するとき
 

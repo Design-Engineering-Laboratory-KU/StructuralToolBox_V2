@@ -6,6 +6,8 @@ from stb_engine.run import (
     format_results,
     modal_model,
     format_modal_results,
+    dynamic_model,
+    format_dynamic_results,
     run_from_lines,
     run_from_file,
 )
