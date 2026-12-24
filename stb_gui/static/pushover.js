@@ -531,8 +531,19 @@ function renderTable() {
 
 // ---------------------------------------------------------------- run
 
+// The target means something else for each kind of control (a displacement
+// in mm, or a load factor), so each kind keeps its own value.
+const targetOf = { "0": "1", "1": "" };
+let shownControl = null;
+
 function updateControlForm() {
-  const disp = el.control.value === "1";
+  const kind = el.control.value;
+  if (shownControl !== null && shownControl !== kind) {
+    targetOf[shownControl] = el.target.value;
+    el.target.value = targetOf[kind];
+  }
+  shownControl = kind;
+  const disp = kind === "1";
   el.targetLabel.textContent = disp ? "目標変位 (mm)" : "最大の荷重倍率";
   el.target.placeholder = disp ? "" : "1";
 }
@@ -545,6 +556,12 @@ async function loadDefaults() {
     el.lateralLc.value = d.lateral_lc || "";
     el.control.value = String(d.control);
     el.target.value = d.target == null ? "" : String(d.target);
+    // The file gives the target of its own kind of control; the other kind
+    // starts from a load factor of 1, or an empty displacement.
+    targetOf["0"] = "1";
+    targetOf["1"] = "";
+    targetOf[String(d.control)] = el.target.value;
+    shownControl = String(d.control);
     el.steps.value = String(d.steps);
     el.node.value = d.node == null ? "" : String(d.node);
     el.direction.value = d.direction || "";

@@ -1,0 +1,32 @@
+# --- Worked example of the time-history theory manual (docs/dynamic_analysis_theory.pdf, chapter 10) ---
+#
+# A cantilever column of 3 m (solid steel 200 x 200) with a mass of 20 t at the top,
+# under a constant ground acceleration of 2 m/s2 in X (example_step.acc). No damping.
+# Elasto-plastic: a perfectly plastic hinge of Mp = 160 kNm at the column base.
+# Run:  stb dynamic data/example_dynamic_plastic.dat -o tests/_tmp_out/example_plastic.dyn
+# Units: m, kN, kNm, t; N/mm2 and mm where noted.
+
+MATE,      1,      STEEL,   205000,    79000,      0.0,  1.2e-05,      235
+SECT,      1,       C200,      1,      0,    200.0,    200.0
+NODE,      1,       0.0,       0.0,       0.0
+NODE,      2,       0.0,       0.0,       3.0
+ELEM,      1,      1,      2,      1,      0.0
+CONS,      1,    1,    1,    1,    1,    1,    1
+
+# LC 0: 10 kN sideways at the top, for checking the stiffness with 'stb solve'
+#   (deflection 3.304 mm, so k = 10 / 3.304 = 3.027 kN/mm). Not used by 'stb dynamic'.
+PLOD,      2,    0,   10.0,    0.0,    0.0,    0.0,    0.0,    0.0
+
+# Mass of 20 t at the top (the column itself has no weight: Gamma = 0)
+NMAS,      2,     20.0
+
+# Plastic hinge at the base (end i, about y): Mp = 160 kNm, perfectly plastic, bilinear rule
+SKEL,      1,      MP160,    2,    0,    160.0,      0.0
+NLEJ,      1,      1,       ,       ,
+
+# Time history: step input in X, no damping, 2 s
+WAVE,      X, example_step.acc,    1.0
+DAMP,      0
+DYNA,       ,      2.0
+DOUT,      0,      2
+DOUT,      1,      1

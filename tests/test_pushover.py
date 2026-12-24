@@ -613,6 +613,30 @@ class TestRecordsAndFiles(unittest.TestCase):
         self.assertEqual(main(["pushover", dat, "--steps", "0", "-q"]), 1)
         self.assertEqual(main(["pushover", dat, "--lateral-lc", "7", "-q"]), 2)
 
+    def test_large_displacement_warning(self):
+        path = os.path.join(_STB_ROOT, "data", "sample_pushover.dat")
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+
+        def run(**kw):
+            mdl = parse_input(lines)
+            return pushover_model(mdl, **kw)
+
+        # As in the file (200 mm over a height of 7 m): no warning.
+        self.assertFalse(any("small-displacement" in w for w in run().warnings))
+        # Load control up to and past the capacity: the displacement runs away.
+        res = run(control="load", target=1.0, steps=80)
+        hit = [w for w in res.warnings if "small-displacement" in w]
+        self.assertEqual(len(hit), 1)
+        self.assertIn("lower it, or use displacement control", hit[0])
+        self.assertIn("height of the model (7 m)", hit[0])
+        res = run(control="load", target=0.95, steps=80)
+        self.assertFalse(any("small-displacement" in w for w in res.warnings))
+        res = run(control="disp", target=2.0, steps=40)
+        hit = [w for w in res.warnings if "small-displacement" in w]
+        self.assertEqual(len(hit), 1)
+        self.assertIn("Check the target displacement", hit[0])
+
     def test_gui_view(self):
         import base64
 

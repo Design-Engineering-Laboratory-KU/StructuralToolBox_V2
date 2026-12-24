@@ -1047,6 +1047,14 @@ the analysis ends there with a warning (`# WARNING: Stopped after step ...`)
 and the steps reached are written. Under load control this is what happens
 at the collapse load.
 
+Under load control `TARGET` is a load factor, not a displacement: a value far
+above the capacity (for example the 200 that was a displacement in mm) loads
+the model many times over. When the springs keep some stiffness after
+yielding the analysis does not stop, and the displacements become
+meaningless. A warning is given when a displacement exceeds 1/10 of the
+height of the model. To follow the response beyond the capacity, use
+displacement control.
+
 Things to know:
 
 - **P-Δ** uses the axial force of each member under the initial loads, kept

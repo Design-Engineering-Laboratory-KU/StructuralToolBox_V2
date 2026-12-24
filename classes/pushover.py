@@ -39,6 +39,7 @@ DEFAULT_LOAD_TARGET = 1.0
 MAX_ITERATIONS = 40
 MAX_CUTS = 12                 # a step is halved at most this many times
 TOLERANCE = 1.0e-8            # residual / larger of load and restoring force
+LARGE_DISP_RATIO = 0.1        # displacement / height of the model that gets a warning
 
 
 class PushoverSettings:
@@ -452,6 +453,25 @@ class PushoverSolve(SpringSystem, Solve):
         res.control_disp = np.asarray(rec["cd"], dtype=np.float64) - cd0
         res.iterations = np.asarray(rec["it"], dtype=np.int64)
         res.disps = np.stack(rec["u"])
+        # Displacements far beyond what a small-displacement analysis can mean:
+        # usually a target that is too large (load control past the capacity).
+        coords = np.array([[n.x, n.y, n.z] for n in mdl.nds], dtype=np.float64)
+        size = float(np.max(coords[:, 2]) - np.min(coords[:, 2]))
+        if size <= 0.0:
+            size = float(np.max(np.ptp(coords, axis=0)))
+        moved = np.linalg.norm(res.disps[:, :, :3] - res.disps[:1, :, :3], axis=2).max(axis=1)
+        large = np.nonzero(moved > LARGE_DISP_RATIO * size)[0]
+        if size > 0.0 and len(large) > 0:
+            first = int(large[0])
+            res.warnings.append(
+                "The displacement reaches {0:.3g} m, more than 1/{1:.0f} of the {2} of the model "
+                "({3:.3g} m), from step {4} (load factor {5:.4g}): beyond the range of this "
+                "small-displacement analysis. {6}".format(
+                    float(moved.max()), 1.0 / LARGE_DISP_RATIO,
+                    "height" if np.ptp(coords[:, 2]) > 0.0 else "size", size, first,
+                    float(res.load_factor[first]),
+                    "The largest load factor is beyond the capacity; lower it, or use displacement control."
+                    if res.control == CONTROL_LOAD else "Check the target displacement."))
         res.elem_forces = np.stack(rec["ef"]) if mdl.elms else np.zeros((len(rec["lam"]), 0, NUM_FORCES))
         res.spring_def = np.asarray(rec["phi"], dtype=np.float64).reshape(len(rec["lam"]), n_spr)
         res.spring_force = np.asarray(rec["force"], dtype=np.float64).reshape(len(rec["lam"]), n_spr)
