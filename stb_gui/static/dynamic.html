@@ -3,75 +3,64 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#e1dee4">
   <meta name="color-scheme" content="dark light">
   <title>時刻歴応答解析</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <link rel="stylesheet" href="/static/modal.css">
-  <link rel="stylesheet" href="/static/dynamic.css">
+  <link rel="stylesheet" href="/static/pane.css">
 </head>
-<body class="modal-body">
-  <header class="modal-toolbar">
-    <div class="modal-toolbar-left">
-      <h1 class="modal-title">時刻歴応答解析</h1>
-      <span id="dyPath" class="modal-path"></span>
-    </div>
-    <div class="modal-toolbar-right">
-      <button type="button" id="btnDyRun" class="btn-primary">解析</button>
-      <button type="button" id="btnDySave" class="btn-secondary" disabled>結果を保存 (.dyn)</button>
-    </div>
-  </header>
+<body class="pane-body">
+  <div class="pn-actions">
+    <button type="button" id="btnDyRun" class="btn-primary">解析</button>
+    <button type="button" id="btnDySave" disabled>保存 (.dyn)</button>
+  </div>
+  <p id="dyPath" class="pn-path"></p>
 
-  <section class="dy-settings">
-    <table class="dy-form">
-      <tr>
-        <th>地震波</th>
-        <td>
-          <div class="dy-wave"><span>X</span><input type="text" id="dyWaveX" placeholder="例: wave_x.acc"><label>倍率 <input type="number" id="dyScaleX" value="1" step="0.1"></label></div>
-          <div class="dy-wave"><span>Y</span><input type="text" id="dyWaveY" placeholder="（入れない方向は空欄）"><label>倍率 <input type="number" id="dyScaleY" value="1" step="0.1"></label></div>
-          <div class="dy-wave"><span>Z</span><input type="text" id="dyWaveZ" placeholder=""><label>倍率 <input type="number" id="dyScaleZ" value="1" step="0.1"></label></div>
-          <p class="dy-note">.acc ファイルの場所は、モデルファイルからの相対パスで書きます。</p>
-        </td>
-      </tr>
-      <tr>
-        <th>減衰</th>
-        <td class="dy-row">
-          <select id="dyDampType">
-            <option value="1">剛性比例型</option>
-            <option value="2">Rayleigh 型</option>
-            <option value="0">なし</option>
-          </select>
-          <label id="dyH1Label">h <input type="number" id="dyH1" value="0.05" min="0" step="0.01"></label>
-          <label class="dy-mode">次数 <input type="number" id="dyMode1" value="1" min="1" step="1"></label>
-          <span id="dyRayleigh" hidden>
-            <label>h₂ <input type="number" id="dyH2" value="0.05" min="0" step="0.01"></label>
-            <label class="dy-mode">次数 <input type="number" id="dyMode2" value="2" min="1" step="1"></label>
-          </span>
-        </td>
-      </tr>
-      <tr>
-        <th>時間</th>
-        <td class="dy-row">
-          <label>刻み (s) <input type="number" id="dyDt" min="0" step="0.001" placeholder="地震波の刻み"></label>
-          <label>継続時間 (s) <input type="number" id="dyDuration" min="0" step="1" placeholder="地震波の長さ"></label>
-          <label>履歴を見る節点 <input type="number" id="dyNode" step="1" placeholder="最上部"></label>
-        </td>
-      </tr>
-      <tr>
-        <th>長期荷重</th>
-        <td class="dy-row">
-          <label>部材力に足す荷重ケース <input type="text" id="dyStatic" class="dy-static" placeholder="なし"></label>
-          <span class="dy-note">例: <code>0,1</code>、係数つきは <code>0,1:0.5</code>、質量と同じケースは <code>mass</code>。空欄なら地震動による分だけです。</span>
-        </td>
-      </tr>
-    </table>
+  <section class="pn-section">
+    <h2 class="pn-title">地震波（.acc）</h2>
+    <label class="pn-row"><span>X</span><input type="text" id="dyWaveX" placeholder="例: wave_x.acc"></label>
+    <label class="pn-row"><span>X の倍率</span><input type="number" id="dyScaleX" value="1" step="0.1"></label>
+    <label class="pn-row"><span>Y</span><input type="text" id="dyWaveY" placeholder="（入れない方向は空欄）"></label>
+    <label class="pn-row"><span>Y の倍率</span><input type="number" id="dyScaleY" value="1" step="0.1"></label>
+    <label class="pn-row"><span>Z</span><input type="text" id="dyWaveZ" placeholder=""></label>
+    <label class="pn-row"><span>Z の倍率</span><input type="number" id="dyScaleZ" value="1" step="0.1"></label>
+    <p class="pn-note">ファイルの場所は、モデルファイルからの相対パスで書きます。</p>
   </section>
 
-  <div class="modal-view-bar">
-    <button type="button" id="btnDyPlay" class="dy-play" disabled>▶ 再生</button>
-    <input type="range" id="dyTime" min="0" max="1" step="0.01" value="0" disabled>
-    <span id="dyTimeLabel" class="dy-time">0.00 s</span>
-    <label>速さ
+  <section class="pn-section">
+    <h2 class="pn-title">減衰</h2>
+    <label class="pn-row"><span>種類</span>
+      <select id="dyDampType">
+        <option value="1">剛性比例型</option>
+        <option value="2">Rayleigh 型</option>
+        <option value="0">なし</option>
+      </select>
+    </label>
+    <div class="pn-inline">
+      <label id="dyH1Label">h <input type="number" id="dyH1" value="0.05" min="0" step="0.01"></label>
+      <label>次数 <input type="number" id="dyMode1" value="1" min="1" step="1"></label>
+    </div>
+    <div id="dyRayleigh" class="pn-inline" hidden>
+      <label>h₂ <input type="number" id="dyH2" value="0.05" min="0" step="0.01"></label>
+      <label>次数 <input type="number" id="dyMode2" value="2" min="1" step="1"></label>
+    </div>
+  </section>
+
+  <section class="pn-section">
+    <h2 class="pn-title">時間・出力</h2>
+    <label class="pn-row"><span>刻み (s)</span><input type="number" id="dyDt" min="0" step="0.001" placeholder="地震波の刻み"></label>
+    <label class="pn-row"><span>継続時間 (s)</span><input type="number" id="dyDuration" min="0" step="1" placeholder="地震波の長さ"></label>
+    <label class="pn-row"><span>履歴を見る節点</span><input type="number" id="dyNode" step="1" placeholder="最上部"></label>
+    <label class="pn-row"><span>長期荷重</span><input type="text" id="dyStatic" placeholder="なし"></label>
+    <p class="pn-note">長期荷重は、部材力に足す荷重ケースです。例: <code>0,1</code>、係数つきは <code>0,1:0.5</code>、質量と同じケースは <code>mass</code>。</p>
+  </section>
+
+  <section class="pn-section">
+    <h2 class="pn-title">再生</h2>
+    <div class="pn-slider">
+      <button type="button" id="btnDyPlay" class="pn-play" disabled>▶ 再生</button>
+      <input type="range" id="dyTime" min="0" max="1" step="0.01" value="0" disabled>
+    </div>
+    <p id="dyTimeLabel" class="pn-value">0.00 s</p>
+    <label class="pn-row"><span>速さ</span>
       <select id="dySpeed">
         <option value="1" selected>実時間</option>
         <option value="0.5">1/2 倍速</option>
@@ -80,11 +69,12 @@
         <option value="5">5 倍速</option>
       </select>
     </label>
-    <label title="変形の表示倍率。空欄にすると自動で決めます">変形倍率 ×<input type="number" id="dyFactor" class="dy-factor" min="0" step="any" placeholder="自動"></label>
-  </div>
+    <label class="pn-row" title="変形の表示倍率。空欄にすると自動で決めます"><span>変形倍率 ×</span><input type="number" id="dyFactor" min="0" step="any" placeholder="自動"></label>
+  </section>
 
-  <div class="modal-view-bar dy-force-bar">
-    <label>部材力図
+  <section class="pn-section">
+    <h2 class="pn-title">部材力図</h2>
+    <label class="pn-row"><span>成分</span>
       <select id="dyForce" disabled>
         <option value="" selected>なし</option>
         <option value="N">N（軸力）</option>
@@ -94,30 +84,23 @@
         <option value="Mz">Mz（曲げモーメント）</option>
       </select>
     </label>
-    <label>
+    <label class="pn-row"><span>表示する値</span>
       <select id="dyForceMode" disabled>
         <option value="envelope" selected>包絡（最大・最小）</option>
         <option value="time">その時刻の値</option>
       </select>
     </label>
-    <label title="図の大きさの倍率。1 で、最大値がモデル寸法の 8 % になります">図の大きさ ×<input type="number" id="dyForceSize" class="dy-factor" min="0" step="any" value="1" disabled></label>
-    <label title="包絡のとき、部材の端と中央に値を表示します"><input type="checkbox" id="dyForceValues" disabled> 値</label>
-    <span id="dyForceNote" class="dy-time"></span>
-  </div>
+    <label class="pn-row" title="図の大きさの倍率。1 で、最大値がモデル寸法の 8 % になります"><span>図の大きさ ×</span><input type="number" id="dyForceSize" min="0" step="any" value="1" disabled></label>
+    <label class="pn-check" title="包絡のとき、部材の端と中央に値を表示します"><input type="checkbox" id="dyForceValues" disabled> 値を表示</label>
+    <p id="dyForceNote" class="pn-value"></p>
+  </section>
 
-  <main class="modal-main">
+  <main class="pn-results">
     <p id="dyStatus" class="modal-status">読み込み中…</p>
     <p id="dyHint" class="modal-hint"></p>
     <div id="dyWarnings"></div>
     <div id="dySummary" class="modal-summary"></div>
-    <div class="dy-chart-bar">
-      <label>グラフ
-        <select id="dySeries"></select>
-      </label>
-      <span id="dyChartPeak" class="dy-time"></span>
-    </div>
-    <canvas id="dyChart" class="dy-chart" width="700" height="220"></canvas>
-    <div id="dyTable"></div>
+    <div id="dyTable" class="pn-tables"></div>
   </main>
 
   <script type="module" src="/static/dynamic.js"></script>

@@ -2,10 +2,16 @@
 // the springs. The deformed shape, the yielded springs and the force diagram
 // of the chosen step are drawn in the main window (viewer.js, __stbResponseOverlay).
 
+import {
+  chartPalette, dockNote, dockSelect, followHostTheme, hostWindow, openChartDock,
+} from "./pane_host.js";
+
 const params = new URLSearchParams(window.location.search);
 let modelPath = params.get("path") || "";
 
 const $ = (id) => document.getElementById(id);
+// The chart is drawn under the 3D view of the main window.
+const dock = openChartDock(() => drawChart());
 const el = {
   path: $("psPath"),
   btnRun: $("btnPsRun"),
@@ -32,9 +38,9 @@ const el = {
   hint: $("psHint"),
   warnings: $("psWarnings"),
   summary: $("psSummary"),
-  series: $("psSeries"),
-  chartNote: $("psChartNote"),
-  chart: $("psChart"),
+  series: dockSelect(dock, "グラフ"),
+  chartNote: dockNote(dock),
+  chart: dock.canvas,
   table: $("psTable"),
 };
 
@@ -51,8 +57,9 @@ let forceRequest = 0;
 
 function guiApiOrigin() {
   if (window.__stbGuiOrigin && window.__stbGuiOrigin !== "null") return window.__stbGuiOrigin;
+  const host = hostWindow();
   try {
-    if (window.opener && window.opener.__stbGuiOrigin) return window.opener.__stbGuiOrigin;
+    if (host && host.__stbGuiOrigin) return host.__stbGuiOrigin;
   } catch (_) {
     /* cross-origin */
   }
@@ -115,8 +122,8 @@ function casesLabel(cases) {
 
 function mainOverlay() {
   try {
-    const o = window.opener;
-    if (o && !o.closed && o.__stbResponseOverlay) return o.__stbResponseOverlay;
+    const o = hostWindow();
+    if (o && o.__stbResponseOverlay) return o.__stbResponseOverlay;
   } catch (_) {
     /* cross-origin */
   }
@@ -126,7 +133,7 @@ function mainOverlay() {
 function callMain(fn) {
   const overlay = mainOverlay();
   el.hint.textContent = overlay
-    ? "変形と降伏位置はメイン画面に表示されます。グラフをクリックすると、そのステップに移ります。"
+    ? "グラフをクリックすると、そのステップに移ります。"
     : "メイン画面が見つからないため、変形は表示できません（グラフと表は使えます）。";
   if (!overlay) return null;
   try {
@@ -345,9 +352,10 @@ function drawChart() {
   if (!s) return;
   const f = chartFrame(s, w, h);
 
+  const pal = chartPalette();
   g.font = "11px system-ui, sans-serif";
-  g.fillStyle = "#8f8ba0";
-  g.strokeStyle = "#30303c";
+  g.fillStyle = pal.text;
+  g.strokeStyle = pal.grid;
   g.lineWidth = 1;
   g.textAlign = "right";
   g.textBaseline = "middle";
@@ -374,7 +382,7 @@ function drawChart() {
   g.fillText(s.yLabel, 0, -6);
   g.restore();
 
-  g.strokeStyle = "#6fa8dc";
+  g.strokeStyle = pal.line;
   g.lineWidth = 1.5;
   g.beginPath();
   for (let i = 0; i < s.x.length; i++) {
@@ -397,8 +405,8 @@ function drawChart() {
   }
 
   const c = Math.min(Math.max(Math.round(cursorStep), 0), s.x.length - 1);
-  g.strokeStyle = "#6fa8dc";
-  g.fillStyle = "#15151b";
+  g.strokeStyle = pal.line;
+  g.fillStyle = pal.fill;
   g.lineWidth = 2;
   g.beginPath();
   g.arc(f.px(s.x[c]), f.py(s.y[c]), 5.5, 0, Math.PI * 2);
@@ -685,7 +693,6 @@ el.markers.addEventListener("change", () => {
 });
 for (const item of [el.force, el.forceSize]) item.addEventListener("change", applyForce);
 el.series.addEventListener("change", drawChart);
-window.addEventListener("resize", drawChart);
 // Closing this window takes the picture off the main view.
 window.addEventListener("pagehide", clearMain);
 window.setInterval(pollMain, 100);
@@ -699,6 +706,20 @@ window.__stbModalModelChanged = (path) => {
   loadDefaults();
 };
 
+// Legend of the dots on the curve.
+{
+  const legend = dock.doc.createElement("span");
+  legend.className = "chart-dock-note";
+  [["降伏（第 1 折れ点）", POINT_COLORS[0]], ["第 2 折れ点", POINT_COLORS[1]],
+    ["第 3 折れ点以降", POINT_COLORS[2]]].forEach(([text, color]) => {
+    const dot = dock.doc.createElement("span");
+    dot.className = "chart-dock-dot";
+    dot.style.background = color;
+    legend.append(dot, text);
+  });
+  dock.bar.appendChild(legend);
+}
+followHostTheme(() => drawChart());
 el.path.textContent = modelPath;
 updateControlForm();
 callMain(() => null);

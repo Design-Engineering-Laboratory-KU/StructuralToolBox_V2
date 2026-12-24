@@ -320,8 +320,20 @@ def _macos_native_app() -> Optional[str]:
     return path if head in mach_o and os.access(path, os.X_OK) else None
 
 
+# The Structural Toolbox app started for this server (macOS), if any. The
+# server stops when it exits: a window closed with the red button or Cmd+Q does
+# not always get to tell the server (see server._watch_native_app).
+_NATIVE_APP_PROCESS = None
+
+
+def native_app_process():
+    return _NATIVE_APP_PROCESS
+
+
 def _macos_native_window(url: str) -> bool:
     """Show *url* (a local server) in the Structural Toolbox app."""
+
+    global _NATIVE_APP_PROCESS
 
     match = re.match(r"^http://(127\.0\.0\.1|localhost)(?::(\d+))?(/.*)?$", url)
     app = _macos_native_app()
@@ -330,7 +342,7 @@ def _macos_native_window(url: str) -> bool:
     env = dict(os.environ)
     env["STB_GUI_PORT"] = match.group(2) or "80"
     try:
-        subprocess.Popen(
+        _NATIVE_APP_PROCESS = subprocess.Popen(
             [app], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True,
         )

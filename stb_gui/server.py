@@ -29,8 +29,35 @@ def _open_browser_when_ready(host, port, url, timeout_s=20.0):
                 open_gui_browser(url)
             except Exception:
                 pass
+            _watch_native_app()
             return
         time.sleep(0.05)
+
+
+def _watch_native_app():
+    """Stop the server when the Structural Toolbox app (macOS) it opened exits.
+
+    The page asks the server to stop when it is closed, but a web view that is
+    torn down with its window does not always deliver that request, and the
+    heartbeat timeout is long. The exit of the app is a sure sign.
+    """
+
+    try:
+        from stb_gui.browser import native_app_process
+        process = native_app_process()
+    except Exception:
+        process = None
+    if process is None or not _GUI_WATCH_CLIENT:
+        return
+
+    def _wait():
+        process.wait()
+        # An app that never showed the page (failed to start) is left to the
+        # first-heartbeat watchdog, so that its error can still be read here.
+        if _GUI_WATCH_CLIENT and _GUI_LAST_HEARTBEAT is not None:
+            _terminate_gui_server()
+
+    threading.Thread(target=_wait, daemon=True, name="stb-gui-app-watch").start()
 
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 

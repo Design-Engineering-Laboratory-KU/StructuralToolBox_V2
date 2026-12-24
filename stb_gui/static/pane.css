@@ -1,0 +1,315 @@
+/* Analysis pages (modal.html, dynamic.html, pushover.html) as they appear in
+   the analysis pane of the main window: narrow and tall. */
+
+html {
+  --pn-bg: #252530;
+  --pn-fg: #e8e6ed;
+  --pn-muted: #a9a5b8;
+  --pn-line: #3a3a48;
+  --pn-field: #15151b;
+  --pn-field-line: #4a4a5a;
+  --pn-head: #c9c5d6;
+  --pn-row: #2c2c38;
+  --pn-active: #3b4a78;
+  --pn-warn-bg: #4a3b1c;
+  --pn-warn-fg: #f1d9a0;
+  --pn-error: #ff9a9a;
+  --pn-btn: #e1dee4;
+  --pn-btn-fg: #111111;
+  --pn-primary: #4f6bd8;
+}
+
+html[data-theme="light"] {
+  --pn-bg: #ffffff;
+  --pn-fg: #1f2937;
+  --pn-muted: #5b6577;
+  --pn-line: #d9e0ec;
+  --pn-field: #ffffff;
+  --pn-field-line: #c3cde0;
+  --pn-head: #334155;
+  --pn-row: #f3f6fb;
+  --pn-active: #dbe6ff;
+  --pn-warn-bg: #fdf3d8;
+  --pn-warn-fg: #6b4e00;
+  --pn-error: #b42318;
+  --pn-btn: #e7ebf3;
+  --pn-btn-fg: #1f2937;
+  --pn-primary: #3f5fd0;
+}
+
+html, body {
+  margin: 0;
+  height: auto;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body.pane-body {
+  display: block;
+  background: var(--pn-bg);
+  color: var(--pn-fg);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 0 0 12px;
+  overflow-x: hidden;
+}
+
+.pn-path {
+  margin: 0;
+  padding: 6px 10px 0;
+  color: var(--pn-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.pn-actions {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--pn-bg);
+  border-bottom: 1px solid var(--pn-line);
+}
+
+.pn-actions button,
+.pn-play {
+  flex: 1 1 0;
+  font: inherit;
+  font-weight: 600;
+  padding: 5px 8px;
+  border: 1px solid var(--pn-field-line);
+  border-radius: 4px;
+  background: var(--pn-btn);
+  color: var(--pn-btn-fg);
+  cursor: pointer;
+}
+
+.pn-actions button.btn-primary {
+  background: var(--pn-primary);
+  border-color: var(--pn-primary);
+  color: #ffffff;
+}
+
+.pn-actions button:disabled,
+.pn-play:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pn-section {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--pn-line);
+}
+
+.pn-title {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--pn-muted);
+}
+
+/* One setting per line: name on the left, control on the right. */
+.pn-row {
+  display: grid;
+  grid-template-columns: 8.5em minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.pn-row > span:first-child {
+  color: var(--pn-head);
+}
+
+.pn-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.pn-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 4px 0;
+}
+
+.pn-inline label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pane-body input[type="text"],
+.pane-body input[type="number"],
+.pane-body select {
+  font: inherit;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--pn-field-line);
+  border-radius: 4px;
+  background: var(--pn-field);
+  color: var(--pn-fg);
+}
+
+.pane-body .pn-inline input[type="number"] {
+  width: 4.6em;
+}
+
+.pane-body input[type="range"] {
+  width: 100%;
+  min-width: 0;
+}
+
+.pn-note {
+  margin: 3px 0;
+  color: var(--pn-muted);
+  font-size: 11px;
+}
+
+.pn-note code {
+  font-size: 11px;
+}
+
+.pn-value {
+  color: var(--pn-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.pn-play {
+  flex: 0 0 auto;
+}
+
+.pn-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.pn-slider input[type="range"] {
+  flex: 1 1 0;
+}
+
+.pn-results {
+  padding: 8px 10px 0;
+}
+
+.modal-status {
+  margin: 0 0 6px;
+  color: var(--pn-fg);
+}
+
+.modal-status.error {
+  color: var(--pn-error);
+}
+
+.modal-hint {
+  margin: 0 0 6px;
+  color: var(--pn-muted);
+  font-size: 11px;
+}
+
+.modal-warning {
+  margin: 0 0 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: var(--pn-warn-bg);
+  color: var(--pn-warn-fg);
+  font-size: 11px;
+}
+
+.modal-summary {
+  margin: 0 0 8px;
+  color: var(--pn-head);
+  font-size: 11px;
+}
+
+/* Tables are wider than the pane: they scroll sideways on their own. */
+.pn-tables {
+  overflow-x: auto;
+}
+
+.modal-table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0 0 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.modal-table th,
+.modal-table td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--pn-line);
+  text-align: right;
+}
+
+.modal-table th {
+  position: sticky;
+  top: 0;
+  background: var(--pn-row);
+  color: var(--pn-head);
+  font-weight: 600;
+}
+
+.modal-table td:first-child,
+.modal-table th:first-child {
+  text-align: left;
+}
+
+.modal-table tr[data-mode] {
+  cursor: pointer;
+}
+
+.modal-table tr[data-mode]:hover td {
+  background: var(--pn-row);
+}
+
+.modal-table tr.active td {
+  background: var(--pn-active);
+  font-weight: 600;
+}
+
+.modal-table th.group,
+.modal-table td.group-start {
+  border-left: 1px solid var(--pn-line);
+}
+
+.ps-yielded td:first-child {
+  border-left: 3px solid #f0c040;
+}
+
+.ps-yielded.ps-p2 td:first-child {
+  border-left-color: #e8703c;
+}
+
+.ps-yielded.ps-p3 td:first-child {
+  border-left-color: #d03050;
+}
+
+.ps-table-note {
+  margin: 8px 0 4px;
+}
+
+/* Chart inside the page: only when there is no main window to draw it in. */
+.pn-chart-bar {
+  padding: 6px 10px;
+}
+
+.pn-chart {
+  display: block;
+  width: 100%;
+  height: 220px;
+}

@@ -1,3 +1,7 @@
+// Eigenvalue analysis pane: settings and the table of modes. The mode shape is
+// drawn in the main window (viewer.js, __stbModalOverlay).
+import { followHostTheme, hostWindow } from "./pane_host.js";
+
 const params = new URLSearchParams(window.location.search);
 let modelPath = params.get("path") || "";
 
@@ -29,10 +33,9 @@ function guiApiOrigin() {
   if (window.__stbGuiOrigin && window.__stbGuiOrigin !== "null") {
     return window.__stbGuiOrigin;
   }
+  const host = hostWindow();
   try {
-    if (window.opener && window.opener.__stbGuiOrigin) {
-      return window.opener.__stbGuiOrigin;
-    }
+    if (host && host.__stbGuiOrigin) return host.__stbGuiOrigin;
   } catch (_) {
     /* cross-origin */
   }
@@ -66,8 +69,8 @@ function setStatus(text, isError) {
 // this window only holds the settings and the table.
 function mainOverlay() {
   try {
-    const o = window.opener;
-    if (o && !o.closed && o.__stbModalOverlay) return o.__stbModalOverlay;
+    const o = hostWindow();
+    if (o && o.__stbModalOverlay) return o.__stbModalOverlay;
   } catch (_) {
     /* cross-origin */
   }
@@ -87,7 +90,7 @@ function displayOptions() {
 function callMain(fn) {
   const overlay = mainOverlay();
   el.hint.textContent = overlay
-    ? "モード形はメイン画面に表示されます。表の行をクリックすると次数が切り替わります。"
+    ? "表の行をクリックすると、その次数のモード形に切り替わります。"
     : "メイン画面が見つからないため、モード形は表示できません（表は使えます）。";
   if (!overlay) return;
   try {
@@ -296,5 +299,6 @@ window.__stbModalModelChanged = (path) => {
   run();
 };
 
+followHostTheme();
 el.path.textContent = modelPath;
 run();

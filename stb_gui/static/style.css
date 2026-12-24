@@ -1340,3 +1340,132 @@ html[data-theme="light"] .force-legend {
   border-color: #d2dbea;
   color: #334155;
 }
+
+/* --- Analysis pane (Modal / Response / Pushover) and its chart --- */
+
+.float-panel-analysis {
+  left: 12px;
+  right: auto;
+  width: 360px;
+}
+
+.float-panel-buttons {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.float-panel-frame-body {
+  padding: 0;
+  overflow: hidden;
+}
+
+.analysis-frame {
+  display: block;
+  width: 100%;
+  height: calc(100vh - 150px);
+  border: 0;
+  background: transparent;
+}
+
+/* Dragging over the frame: the frame would swallow the mouse. */
+.float-panel.dragging iframe {
+  pointer-events: none;
+}
+
+.chart-dock {
+  flex: 0 0 34%;
+  min-height: 170px;
+  display: flex;
+  flex-direction: column;
+  background: #1a1a22;
+  border-top: 1px solid #3a3a48;
+  color: #e8e6ed;
+  font-size: 12px;
+}
+
+.chart-dock[hidden] {
+  display: none;
+}
+
+.chart-dock-bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.9rem;
+  padding: 0.3rem 0.75rem;
+}
+
+.chart-dock-bar select {
+  font: inherit;
+  max-width: 60vw;
+  padding: 0.15rem 0.35rem;
+  border: 1px solid #4a4a58;
+  border-radius: 4px;
+  background: #15151b;
+  color: #e8e6ed;
+}
+
+.chart-dock-bar .chart-dock-note {
+  color: #a9a5b8;
+}
+
+.chart-dock-bar .chart-dock-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin: 0 4px 0 10px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+
+.chart-dock-canvas {
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+}
+
+.chart-dock-canvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+html[data-theme="light"] .chart-dock {
+  background: #ffffff;
+  border-top-color: #d2dbea;
+  color: #1f2937;
+}
+
+html[data-theme="light"] .chart-dock-bar select {
+  background: #ffffff;
+  border-color: #c3cde0;
+  color: #1f2937;
+}
+
+html[data-theme="light"] .chart-dock-bar .chart-dock-note {
+  color: #5b6577;
+}
+
+/* With the chart shown, the panes end where the chart begins (they scroll). */
+body.chart-docked .float-panel {
+  max-height: calc(66vh - 96px);
+}
+
+body.chart-docked .analysis-frame {
+  height: calc(66vh - 140px);
+}
+
+html[data-native-menu] body.chart-docked .float-panel {
+  max-height: calc(66vh - 64px);
+}
+
+html[data-native-menu] body.chart-docked .analysis-frame {
+  height: calc(66vh - 108px);
+}
+
+html[data-native-menu] .analysis-frame {
+  height: calc(100vh - 118px);
+}

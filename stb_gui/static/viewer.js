@@ -189,6 +189,15 @@ const el = {
   btnModal: document.getElementById("btnModal"),
   btnDynamic: document.getElementById("btnDynamic"),
   btnPushover: document.getElementById("btnPushover"),
+  analysisPanel: document.getElementById("analysisPanel"),
+  analysisPanelHeader: document.getElementById("analysisPanelHeader"),
+  analysisPanelTitle: document.getElementById("analysisPanelTitle"),
+  btnAnalysisCollapse: document.getElementById("btnAnalysisCollapse"),
+  btnAnalysisClose: document.getElementById("btnAnalysisClose"),
+  analysisFrame: document.getElementById("analysisFrame"),
+  chartDock: document.getElementById("chartDock"),
+  chartDockBar: document.getElementById("chartDockBar"),
+  chartDockCanvasHost: document.getElementById("chartDockCanvasHost"),
   btnProject: document.getElementById("btnProject"),
   btnLoads: document.getElementById("btnLoads"),
   btnPractice: document.getElementById("btnPractice"),
@@ -3597,16 +3606,17 @@ function initContextMenu() {
 function refreshDisplayStatus(model) {
   const path = model.path || getCurrentModelPath() || "";
   const lcKey = String(el.lcSelect.value);
-  const lead = analysisComplete(model) ? "solved — " : "";
-  let extra = "";
+  // The numbers of nodes and elements are in the info overlay (bottom left).
+  const parts = [];
+  if (analysisComplete(model)) parts.push("solved");
   if (analysisComplete(model) && !modelHasForceData(model, lcKey)) {
-    extra += " — force data unavailable (restart stb gui)";
+    parts.push("force data unavailable (restart stb gui)");
   }
   if ((el.chkReactions.checked || el.chkReactionValues.checked) &&
       !modelHasReactionData(model, lcKey)) {
-    extra += " — no reaction data for LC " + lcKey;
+    parts.push("no reaction data for LC " + lcKey);
   }
-  setStatus(lead + model.nodes.length + " nodes, " + model.elements.length + " elements" + extra);
+  setStatus(parts.join(" — "));
 }
 
 function boolOnOff(v) {
@@ -3686,14 +3696,18 @@ function updateViewerInfoOverlay(model) {
     if (el.chkForceValues && el.chkForceValues.checked) displayLines.push("force values");
   }
 
-  const lines = [
+  const lines = [];
+  if (displayLines.length > 0) {
+    lines.push("[Display]", ...displayLines, "");
+  }
+  lines.push(
     "[File]",
     "file: " + fileName,
     "path: " + (path || "(none)"),
     "solved: " + boolOnOff(solved),
     "analysis date: " + (model.date_analysis || "-"),
-    "LC: " + lc,
-  ];
+    "LC: " + lcDisplayName(lc).slice(3),
+  );
 
   if (solved) {
     const reactTotals = computeReactionTotals(model, lc);
@@ -3729,23 +3743,6 @@ function updateViewerInfoOverlay(model) {
     "element loads: " + elemLoads,
   );
   if (elemPointLoads > 0) lines.push("element point loads: " + elemPointLoads);
-
-  if (displayLines.length > 0) {
-    lines.push(
-      "",
-      "[Display]",
-      ...displayLines
-    );
-  }
-
-  lines.push(
-    "",
-    "[Options]",
-    "load arrow scale: " + Number(viewerOptions.loadArrowSize).toFixed(1),
-    "reaction arrow scale: " + Number(viewerOptions.reactionArrowSize).toFixed(1),
-    "load label scale: " + Number(viewerOptions.loadLabelSize).toFixed(0),
-    "reaction label scale: " + Number(viewerOptions.reactionLabelSize).toFixed(0),
-  );
 
   el.viewerInfoOverlay.textContent = lines.join("\n");
 }
@@ -4414,7 +4411,7 @@ function updateDispContourOverlay(visible, autoRange, lc, defFac, component, syn
     el.dispLegendTitle.textContent = dispComponentLabel(dispComponent) + " (mm, ×" + defFac + ")";
   }
   if (el.dispLegendLc) {
-    el.dispLegendLc.textContent = "LC " + lc;
+    el.dispLegendLc.textContent = lcDisplayName(lc);
   }
   if (el.dispLegendBar) {
     el.dispLegendBar.style.background = dispContourGradientCss();
@@ -9102,9 +9099,19 @@ function makeTextSprite(text, span, opts) {
   return sp;
 }
 
+// "LC 3 (EQX)": the number with the name given by LNME (or LCMB), if any.
+function lcDisplayName(lc, model) {
+  const m = model || currentModel;
+  const defs = (m && m.load_case_definitions) || [];
+  const def = defs.find(function (d) { return String(d.lc) === String(lc); });
+  const name = def && def.name ? String(def.name).trim() : "";
+  return name ? "LC " + lc + " (" + name + ")" : "LC " + lc;
+}
+
 function fillLcSelect(model) {
   el.lcSelect.innerHTML = "";
-  const lcs = model.load_cases || [];
+  // In numerical order (the model lists them in the order the loads appear).
+  const lcs = (model.load_cases || []).slice().sort(function (a, b) { return Number(a) - Number(b); });
   if (lcs.length === 0) {
     const opt = document.createElement("option");
     opt.value = "0";
@@ -9115,7 +9122,7 @@ function fillLcSelect(model) {
   for (const lc of lcs) {
     const opt = document.createElement("option");
     opt.value = String(lc);
-    opt.textContent = "LC " + lc;
+    opt.textContent = lcDisplayName(lc, model);
     el.lcSelect.appendChild(opt);
   }
   const savedLc = displayPrefs.loadCase;
@@ -9186,9 +9193,6 @@ const CHILD_WINDOW_NAMES = {
   project: "stb_gui_project",
   loadsVerify: "stb_loads_verify",
   practiceVerify: "stb_practice_verify",
-  modal: "stb_modal",
-  dynamic: "stb_dynamic",
-  pushover: "stb_pushover",
   wallQuantity: "stb_wall_quantity",
   report: "stb_report_output",
   results: "stb_gui_results",
@@ -11144,8 +11148,8 @@ function syncModalOverlayAfterLoad(path, solved) {
     modalOverlay.path = "";
     disposeModalOverlayObjects();
   }
-  for (const kind of ["modal", "dynamic", "pushover"]) {
-    const w = getLivingChildWindow(kind);
+  {
+    const w = analysisFrameWindow();
     try {
       if (w && typeof w.__stbModalModelChanged === "function") w.__stbModalModelChanged(path);
     } catch (_) {
@@ -11190,74 +11194,128 @@ window.__stbResponseOverlay = {
   },
 };
 
-function openDynamicWindow() {
-  const path = getCurrentModelPath();
-  if (!path) {
-    setStatus("Open a model before using Response…");
-    return;
-  }
-  let url;
+// ---------------------------------------------------------------------------
+// Analysis pane: the eigenvalue, response and pushover pages (modal.html,
+// dynamic.html, pushover.html) run in a frame inside a floating pane of this
+// window, so that they stay in front of the view. Their charts are drawn in
+// the dock under the view (window.__stbChartDock). One analysis at a time:
+// they share the picture in the view.
+const ANALYSIS_PANES = {
+  modal: { page: "modal.html", title: "Eigenvalue analysis", button: "Modal…", opened: "eigenvalue analysis opened" },
+  dynamic: { page: "dynamic.html", title: "Time-history response analysis", button: "Response…", opened: "response analysis opened" },
+  pushover: { page: "pushover.html", title: "Pushover analysis", button: "Pushover…", opened: "pushover analysis opened" },
+};
+let analysisPaneKind = "";
+let chartDockResize = null;
+
+function analysisFrameWindow() {
+  if (!analysisPaneKind || !el.analysisFrame) return null;
   try {
-    url = guiApiUrl("/static/dynamic.html?path=" + encodeURIComponent(path), window);
-  } catch (ex) {
-    setStatus("Error: " + ex.message);
-    return;
+    return el.analysisFrame.contentWindow;
+  } catch (_) {
+    return null;
   }
-  const w = openNamedChildUrl("dynamic", url, "width=760,height=780,scrollbars=yes,resizable=yes");
-  if (!w) {
-    setStatus("Popup blocked — allow popups for this site");
-    return;
-  }
-  setStatus(path + " — response analysis opened");
 }
 
-function openPushoverWindow() {
-  const path = getCurrentModelPath();
-  if (!path) {
-    setStatus("Open a model before using Pushover…");
-    return;
-  }
-  let url;
-  try {
-    url = guiApiUrl("/static/pushover.html?path=" + encodeURIComponent(path), window);
-  } catch (ex) {
-    setStatus("Error: " + ex.message);
-    return;
-  }
-  const w = openNamedChildUrl("pushover", url, "width=780,height=820,scrollbars=yes,resizable=yes");
-  if (!w) {
-    setStatus("Popup blocked — allow popups for this site");
-    return;
-  }
-  setStatus("pushover analysis opened");
+function closeChartDock() {
+  chartDockResize = null;
+  if (!el.chartDock) return;
+  el.chartDock.hidden = true;
+  document.body.classList.remove("chart-docked");
+  el.chartDockBar.replaceChildren();
+  el.chartDockCanvasHost.replaceChildren();
 }
 
-function openModalWindow() {
+window.__stbChartDock = {
+  // Shows the dock and returns fresh elements for the page to fill: a bar for
+  // its controls and the canvas. onResize is called when the canvas changes size.
+  open(opts) {
+    closeChartDock();
+    const canvas = document.createElement("canvas");
+    el.chartDockCanvasHost.appendChild(canvas);
+    el.chartDock.hidden = false;
+    // The panes keep to the 3D part of the window, clear of the chart.
+    document.body.classList.add("chart-docked");
+    chartDockResize = opts && typeof opts.onResize === "function" ? opts.onResize : null;
+    return { bar: el.chartDockBar, canvas: canvas };
+  },
+  close: closeChartDock,
+};
+
+function openAnalysisPane(kind) {
+  const def = ANALYSIS_PANES[kind];
   const path = getCurrentModelPath();
   if (!path) {
-    setStatus("Open a model before using Modal…");
+    setStatus("Open a model before using " + def.button);
+    return;
+  }
+  const panel = el.analysisPanel;
+  if (analysisPaneKind === kind && !panel.classList.contains("hidden")) {
+    // Already open: bring it back if it was minimized.
+    panel.classList.remove("collapsed");
+    el.btnAnalysisCollapse.textContent = "−";
     return;
   }
   let url;
   try {
-    url = guiApiUrl(
-      "/static/modal.html?path=" + encodeURIComponent(path),
-      window
-    );
+    url = guiApiUrl("/static/" + def.page + "?path=" + encodeURIComponent(path), window);
   } catch (ex) {
     setStatus("Error: " + ex.message);
     return;
   }
-  const w = openNamedChildUrl(
-    "modal",
-    url,
-    "width=660,height=620,scrollbars=yes,resizable=yes"
-  );
-  if (!w) {
-    setStatus("Popup blocked — allow popups for this site");
-    return;
+  closeAnalysisPane();
+  analysisPaneKind = kind;
+  el.analysisPanelTitle.textContent = def.title;
+  panel.classList.remove("hidden", "collapsed");
+  el.btnAnalysisCollapse.textContent = "−";
+  el.analysisFrame.src = url;
+  setStatus(def.opened);
+  // The pane may have been left where it no longer fits (its height depends
+  // on whether the chart is shown): the panes clamp themselves on resize.
+  window.setTimeout(() => window.dispatchEvent(new Event("resize")), 300);
+}
+
+function closeAnalysisPane() {
+  if (!el.analysisPanel) return;
+  analysisPaneKind = "";
+  el.analysisPanel.classList.add("hidden");
+  // Unload the page: its timers stop and it lets go of the view.
+  el.analysisFrame.removeAttribute("src");
+  try {
+    el.analysisFrame.contentWindow.location.replace("about:blank");
+  } catch (_) {
+    /* nothing loaded */
   }
-  setStatus(path + " — eigenvalue analysis opened");
+  closeChartDock();
+  clearModalOverlay();
+}
+
+function initAnalysisPane() {
+  if (!el.analysisPanel) return;
+  initDraggablePanel({
+    panel: el.analysisPanel,
+    header: el.analysisPanelHeader,
+    collapseBtn: el.btnAnalysisCollapse,
+    storageKey: "stb_gui_analysis_panel",
+    defaultHidden: true,
+    autoVisibility: true,
+  });
+  el.analysisPanel.classList.remove("collapsed");
+  el.btnAnalysisCollapse.textContent = "−";
+  el.btnAnalysisClose.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    closeAnalysisPane();
+  });
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      if (!chartDockResize) return;
+      try {
+        chartDockResize();
+      } catch (_) {
+        chartDockResize = null;   // the page that owned the chart is gone
+      }
+    }).observe(el.chartDockCanvasHost);
+  }
 }
 
 function openLoadsVerifyWindow() {
@@ -11952,6 +12010,7 @@ async function bootstrap() {
     storageKey: "stb_gui_options_panel",
     defaultHidden: true,
   });
+  initAnalysisPane();
   try {
     const data = await listPromise;
     const launchFile = launchFileFromUrl();
@@ -12174,13 +12233,13 @@ if (el.btnClearSelection) {
 
 el.btnInput.addEventListener("click", () => openInputWindow());
 if (el.btnPushover) {
-  el.btnPushover.addEventListener("click", () => openPushoverWindow());
+  el.btnPushover.addEventListener("click", () => openAnalysisPane("pushover"));
 }
 if (el.btnDynamic) {
-  el.btnDynamic.addEventListener("click", () => openDynamicWindow());
+  el.btnDynamic.addEventListener("click", () => openAnalysisPane("dynamic"));
 }
 if (el.btnModal) {
-  el.btnModal.addEventListener("click", () => openModalWindow());
+  el.btnModal.addEventListener("click", () => openAnalysisPane("modal"));
 }
 if (el.btnProject) {
   el.btnProject.addEventListener("click", () => openProjectWindow());
@@ -12990,7 +13049,8 @@ function initDraggablePanel(cfg) {
 
   let drag = null;
   header.addEventListener("mousedown", (ev) => {
-    if (ev.target === collapseBtn) return;
+    if (ev.target.closest && ev.target.closest("button")) return;
+    panel.classList.add("dragging");
     const rect = panel.getBoundingClientRect();
     drag = {
       startX: ev.clientX,
@@ -13014,6 +13074,7 @@ function initDraggablePanel(cfg) {
   document.addEventListener("mouseup", () => {
     if (!drag) return;
     drag = null;
+    panel.classList.remove("dragging");
     clampPanelPosition();
     savePanelState();
   });

@@ -1,10 +1,16 @@
 // Time-history response window: settings, summary and history chart.
 // The deformed shape is played in the main window (viewer.js, __stbResponseOverlay).
 
+import {
+  chartPalette, dockNote, dockSelect, followHostTheme, hostWindow, openChartDock,
+} from "./pane_host.js";
+
 const params = new URLSearchParams(window.location.search);
 let modelPath = params.get("path") || "";
 
 const $ = (id) => document.getElementById(id);
+// The chart is drawn under the 3D view of the main window.
+const dock = openChartDock(() => drawChart());
 const el = {
   path: $("dyPath"),
   btnRun: $("btnDyRun"),
@@ -36,9 +42,9 @@ const el = {
   hint: $("dyHint"),
   warnings: $("dyWarnings"),
   summary: $("dySummary"),
-  series: $("dySeries"),
-  chartPeak: $("dyChartPeak"),
-  chart: $("dyChart"),
+  series: dockSelect(dock, "グラフ"),
+  chartPeak: dockNote(dock),
+  chart: dock.canvas,
   table: $("dyTable"),
 };
 
@@ -51,8 +57,9 @@ let forceRequest = 0;
 
 function guiApiOrigin() {
   if (window.__stbGuiOrigin && window.__stbGuiOrigin !== "null") return window.__stbGuiOrigin;
+  const host = hostWindow();
   try {
-    if (window.opener && window.opener.__stbGuiOrigin) return window.opener.__stbGuiOrigin;
+    if (host && host.__stbGuiOrigin) return host.__stbGuiOrigin;
   } catch (_) {
     /* cross-origin */
   }
@@ -102,8 +109,8 @@ async function fetchJson(url) {
 
 function mainOverlay() {
   try {
-    const o = window.opener;
-    if (o && !o.closed && o.__stbResponseOverlay) return o.__stbResponseOverlay;
+    const o = hostWindow();
+    if (o && o.__stbResponseOverlay) return o.__stbResponseOverlay;
   } catch (_) {
     /* cross-origin */
   }
@@ -113,7 +120,7 @@ function mainOverlay() {
 function callMain(fn) {
   const overlay = mainOverlay();
   el.hint.textContent = overlay
-    ? "変形はメイン画面に表示されます。グラフをクリックすると、その時刻に移ります。"
+    ? "グラフをクリックすると、その時刻に移ります。"
     : "メイン画面が見つからないため、変形は表示できません（グラフと表は使えます）。";
   if (!overlay) return null;
   try {
@@ -325,9 +332,10 @@ function drawChart() {
   const x = (t) => left + (t / tEnd) * pw;
   const y = (v) => top + ph / 2 - (v / range) * (ph / 2);
 
+  const pal = chartPalette();
   g.font = "11px system-ui, sans-serif";
-  g.fillStyle = "#8f8ba0";
-  g.strokeStyle = "#30303c";
+  g.fillStyle = pal.text;
+  g.strokeStyle = pal.grid;
   g.lineWidth = 1;
   g.textAlign = "right";
   g.textBaseline = "middle";
@@ -346,7 +354,7 @@ function drawChart() {
   }
 
   // One point per pixel column is enough: keep the extremes of each column.
-  g.strokeStyle = "#6fa8dc";
+  g.strokeStyle = pal.line;
   g.lineWidth = 1.2;
   g.beginPath();
   const per = Math.max(1, Math.floor(s.values.length / (pw * 2)));
@@ -363,8 +371,8 @@ function drawChart() {
   }
   g.stroke();
 
-  g.strokeStyle = "#e0a040";
-  g.lineWidth = 1;
+  g.strokeStyle = pal.cursor;
+  g.lineWidth = 1.5;
   g.beginPath();
   g.moveTo(x(cursorTime), top);
   g.lineTo(x(cursorTime), top + ph);
@@ -595,7 +603,6 @@ for (const item of [el.force, el.forceMode, el.forceSize, el.forceValues]) {
   item.addEventListener("change", applyForce);
 }
 el.series.addEventListener("change", drawChart);
-window.addEventListener("resize", drawChart);
 // Closing this window takes the response off the main view.
 window.addEventListener("pagehide", clearMain);
 window.setInterval(pollMain, 100);
@@ -610,6 +617,7 @@ window.__stbModalModelChanged = (path) => {
   loadDefaults();
 };
 
+followHostTheme(() => drawChart());
 el.path.textContent = modelPath;
 updateDampingForm();
 callMain(() => null);

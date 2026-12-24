@@ -28,6 +28,10 @@ const JA = {
   "Modal…": "固有値…",
   "Response…": "応答…",
   "Pushover…": "増分…",
+  "Eigenvalue analysis": "固有値解析",
+  "Time-history response analysis": "時刻歴応答解析",
+  "Pushover analysis": "荷重増分解析（静的弾塑性）",
+  "Analysis": "解析",
   "Open a model before using Pushover…": "「増分…」を使う前にモデルを開いてください",
   "Pushover analysis: static load increments with nonlinear springs": "荷重増分解析（静的弾塑性）：非線形ばねを入れて荷重を少しずつ増やします",
   "pushover analysis opened": "荷重増分解析を開きました",
@@ -125,7 +129,6 @@ const JA = {
   "Output": "出力",
   "Text output…": "テキスト出力…",
   "Load case & display": "荷重ケースと表示",
-  "Display choices are saved automatically.": "表示設定は自動で保存されます。",
   "Def. ×": "変形倍率 ×",
   "Disp.": "変位",
   "Deformed shape": "変形図",
@@ -190,7 +193,6 @@ const JA = {
 
   // Options panel
   "Display scale": "表示スケール",
-  "Saved automatically. Applies on next redraw.": "自動で保存され、次の再描画で反映されます。",
   "Load arrow": "荷重矢印",
   "Reaction arrow": "反力矢印",
   "Support symbol": "支点記号",

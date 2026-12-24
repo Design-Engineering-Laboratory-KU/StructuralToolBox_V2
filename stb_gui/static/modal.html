@@ -3,39 +3,36 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#e1dee4">
   <meta name="color-scheme" content="dark light">
   <title>固有値解析</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <link rel="stylesheet" href="/static/modal.css">
+  <link rel="stylesheet" href="/static/pane.css">
 </head>
-<body class="modal-body">
-  <header class="modal-toolbar">
-    <div class="modal-toolbar-left">
-      <h1 class="modal-title">固有値解析</h1>
-      <span id="mdPath" class="modal-path"></span>
-    </div>
-    <div class="modal-toolbar-right">
-      <label>次数 <input type="number" id="mdModes" value="6" min="1" max="60" step="1"></label>
-      <label>質量
-        <select id="mdMassSource">
-          <option value="auto">荷重ケース（自動）＋ NMAS</option>
-          <option value="none">NMAS のみ</option>
-          <option value="custom">荷重ケースを指定</option>
-        </select>
-      </label>
-      <input type="text" id="mdMassLc" placeholder="例: 1,3:0.5" title="荷重ケース[:係数] をカンマ区切りで" hidden>
-      <label><input type="checkbox" id="mdVertical"> 鉛直（Z）にも質量</label>
-      <button type="button" id="btnMdRun" class="btn-primary">解析</button>
-      <button type="button" id="btnMdSave" class="btn-secondary" disabled>結果を保存 (.eig)</button>
-    </div>
-  </header>
+<body class="pane-body">
+  <div class="pn-actions">
+    <button type="button" id="btnMdRun" class="btn-primary">解析</button>
+    <button type="button" id="btnMdSave" disabled>保存 (.eig)</button>
+  </div>
+  <p id="mdPath" class="pn-path"></p>
 
-  <div class="modal-view-bar">
-    <span id="mdModeLabel" class="modal-mode-label"></span>
-    <label>倍率 <input type="range" id="mdScale" min="0" max="100" value="40"></label>
-    <label><input type="checkbox" id="mdAnimate" checked> アニメーション</label>
-    <label>速さ
+  <section class="pn-section">
+    <h2 class="pn-title">設定</h2>
+    <label class="pn-row"><span>次数</span><input type="number" id="mdModes" value="6" min="1" max="60" step="1"></label>
+    <label class="pn-row"><span>質量</span>
+      <select id="mdMassSource">
+        <option value="auto">荷重ケース（自動）＋ NMAS</option>
+        <option value="none">NMAS のみ</option>
+        <option value="custom">荷重ケースを指定</option>
+      </select>
+    </label>
+    <input type="text" id="mdMassLc" placeholder="例: 1,3:0.5" title="荷重ケース[:係数] をカンマ区切りで" hidden>
+    <label class="pn-check"><input type="checkbox" id="mdVertical"> 鉛直（Z）にも質量</label>
+  </section>
+
+  <section class="pn-section">
+    <h2 class="pn-title">表示</h2>
+    <p id="mdModeLabel" class="pn-value"></p>
+    <label class="pn-row"><span>倍率</span><input type="range" id="mdScale" min="0" max="100" value="40"></label>
+    <label class="pn-row"><span>速さ</span>
       <select id="mdSpeed" title="実時間は、その次数の固有周期どおりの速さで揺らします">
         <option value="1" selected>実時間</option>
         <option value="0.5">1/2 倍速</option>
@@ -45,16 +42,17 @@
         <option value="0">一定（2 秒で 1 往復）</option>
       </select>
     </label>
-    <label><input type="checkbox" id="mdShowMass" checked> 質量点</label>
-  </div>
+    <label class="pn-check"><input type="checkbox" id="mdAnimate" checked> アニメーション</label>
+    <label class="pn-check"><input type="checkbox" id="mdShowMass" checked> 質量点</label>
+  </section>
 
-  <main class="modal-main">
+  <main class="pn-results">
     <p id="mdStatus" class="modal-status">読み込み中…</p>
     <p id="mdSpeedNote" class="modal-hint" hidden></p>
-    <p id="mdHint" class="modal-hint">モード形はメイン画面に表示されます。表の行をクリックすると次数が切り替わります。</p>
+    <p id="mdHint" class="modal-hint"></p>
     <div id="mdWarnings"></div>
     <div id="mdSummary" class="modal-summary"></div>
-    <div id="mdTable"></div>
+    <div id="mdTable" class="pn-tables"></div>
   </main>
 
   <script type="module" src="/static/modal.js"></script>

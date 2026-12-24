@@ -674,6 +674,15 @@ def mdl_to_dict(mdl, relpath=None, solved=False):
             "name": getattr(lc, "lname", ""),
         })
 
+    # Names of load combinations (LCMB), shown next to the number like LNME names.
+    defined = set(d["lc"] for d in load_case_defs)
+    for cmb in getattr(mdl, "lcmbs", []) or []:
+        if cmb.lc not in defined:
+            load_case_defs.append({
+                "lc": cmb.lc, "type": None, "label": "", "name": str(cmb.name or "").strip(),
+                "combination": True,
+            })
+
     return {
         "path": relpath,
         "solved": solved,
