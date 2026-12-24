@@ -71,6 +71,9 @@ stb solve data/input01.dat -o tests/_tmp_out/input01.out
 stb modal data/building_4f_x4y2.dat -o tests/_tmp_out/building_4f.eig -n 6
 stb dynamic data/building_4f_x4y2.dat --wave x=data/sample_wave.acc --damping 0.05 -o tests/_tmp_out/building_4f.dyn
 
+# Pushover analysis: load increments with plastic hinges, nonlinear braces and walls
+stb pushover data/sample_pushover.dat -o tests/_tmp_out/sample_pushover.psh
+
 # Parse input only (no solve)
 stb validate data/input01.dat -v
 
@@ -97,7 +100,9 @@ stb version
 
 Open http://127.0.0.1:8765/ — drag to orbit, scroll to zoom. Main bar: model, **Solve**, **Results** (forces, LC, deformation), **Options** (load arrow / label sizes; settings persist).
 
-**Response…** (応答…) runs the time-history response analysis (`stb dynamic`) on the open model: give the ground motion file (`.acc`) per direction, the damping and the time step in the small window, and it shows the maximum base shear, the history chart of a node, the base shear and the ground acceleration, and plays the deformed shape in the main view in real time (or slower or faster). Settings written in the model file (`WAVE`, `DAMP`, `DYNA`, `DOUT`) are filled in; see [docs/input_format.md](docs/input_format.md#time-history-analysis-stb-dynamic).
+**Response…** (応答…) runs the time-history response analysis (`stb dynamic`) on the open model: give the ground motion file (`.acc`) per direction, the damping and the time step in the small window, and it shows the maximum base shear, the history chart of a node, the base shear and the ground acceleration, and plays the deformed shape in the main view in real time (or slower or faster). The member-force diagram (N, Qy, Qz, My, Mz) can be drawn on the model as the envelope over time or at the current time, with the static forces of chosen load cases added, and the shear of the rated walls (`WWLL`) is listed. Settings written in the model file (`WAVE`, `DAMP`, `DYNA`, `DOUT`, `DSTA`) are filled in; see [docs/input_format.md](docs/input_format.md#time-history-analysis-stb-dynamic).
+
+**Pushover…** (増分…) runs the static elasto-plastic analysis by load increments (`stb pushover`) on the open model: choose the load cases put on first and the ones to increase, load or displacement control, the target, the number of steps and the P-Δ effect in the small window. It shows the load factor – displacement curve (and storey shear – drift per level) with the steps at which springs yield, the table of the springs at the chosen step (force, deformation, ductility) and the yielding order, while the main view shows the deformed shape of the step, the yielded springs as dots coloured by the break point reached, and optionally the member-force diagram. It needs the nonlinear springs in the model file (`SKEL` with `NLEJ`, `NLAX` or `NLWW`); `data/sample_pushover.dat` is a small example. See [docs/input_format.md](docs/input_format.md#pushover-analysis-stb-pushover).
 
 **Modal…** (固有値…) runs the eigenvalue analysis (`stb modal`) on the open model and opens a small window with the settings and the table of natural periods, participation factors and effective mass ratios. The mode shape of the row selected there is drawn in the main view over the ghosted model, animated at its natural period (or slowed down, for short periods), and is removed when the window is closed. The mass comes from the dead-load / seismic live-load cases (`LNME` TYPE 1 and 3) plus the masses added at nodes with `NMAS` records; see [docs/input_format.md](docs/input_format.md#eigenvalue-analysis-stb-modal).
 
@@ -109,7 +114,7 @@ Stop the server with **Ctrl+C**.
 
 | Flag | Effect |
 |------|--------|
-| `-o`, `--output` | Result file (`.out` for `solve`, `.eig` for `modal`, `.dyn` for `dynamic`; default is stdout) |
+| `-o`, `--output` | Result file (`.out` for `solve`, `.eig` for `modal`, `.dyn` for `dynamic`, `.psh` for `pushover`; default is stdout) |
 | `-q`, `--quiet` | Suppress solver progress messages on stderr/stdout |
 | `-v`, `--verbose` | Print status (node count, load cases, output path) |
 
@@ -133,7 +138,7 @@ print('load cases:', mdl.lcs)
 "
 ```
 
-**Public API:** `parse_input`, `solve_model`, `format_results`, `run_from_lines`, `run_from_file`, `modal_model`, `format_modal_results`, `dynamic_model`, `format_dynamic_results`
+**Public API:** `parse_input`, `solve_model`, `format_results`, `run_from_lines`, `run_from_file`, `modal_model`, `format_modal_results`, `dynamic_model`, `format_dynamic_results`, `pushover_model`, `format_pushover_results`
 
 **Exceptions:** `StbParseError`, `StbSolveError`
 

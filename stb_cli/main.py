@@ -235,6 +235,16 @@ def cmd_dynamic(args):
     except ValueError:
         _stderr("Invalid --mass-lc: " + str(args.mass_lc))
         return EXIT_INPUT
+    static_load_cases = None
+    if args.static_lc is not None:
+        try:
+            text = args.static_lc.strip().lower()
+            static_load_cases = "mass" if text == "mass" else _parse_mass_load_cases(text or "none")
+            if static_load_cases == "auto":
+                raise ValueError(text)
+        except ValueError:
+            _stderr("Invalid --static-lc (use e.g. 0,1:0.5, mass or none): " + str(args.static_lc))
+            return EXIT_INPUT
     try:
         waves = _parse_wave_args(args.wave)
     except ValueError as ex:
@@ -277,6 +287,7 @@ def cmd_dynamic(args):
             mass_load_cases=mass_load_cases,
             vertical=args.vertical,
             levels=levels,
+            static_load_cases=static_load_cases,
         )
         txt = format_dynamic_results(mdl, histories=not args.no_history)
     except StbSolveError as ex:
@@ -302,6 +313,107 @@ def cmd_dynamic(args):
         f.close()
         if args.verbose:
             print("  written:    " + out_path)
+    else:
+        sys.stdout.write(txt)
+
+    return EXIT_OK
+
+
+def cmd_pushover(args):
+    _ensure_project_root_on_path()
+    from stb_engine import parse_input, pushover_model, format_pushover_results
+    from stb_engine.errors import StbParseError, StbSolveError
+
+    cases = {}
+    for name, text in (("--static-lc", args.static_lc), ("--lateral-lc", args.lateral_lc)):
+        cases[name] = None
+        if text is None:
+            continue
+        try:
+            value = _parse_mass_load_cases(text.strip().lower() or "none")
+            if value == "auto":
+                raise ValueError(text)
+            cases[name] = value
+        except ValueError:
+            _stderr("Invalid {0} (use e.g. 0,1:0.5): {1}".format(name, text))
+            return EXIT_INPUT
+    if args.steps is not None and args.steps < 1:
+        _stderr("--steps must be 1 or more")
+        return EXIT_INPUT
+    if args.target is not None and args.target == 0.0:
+        _stderr("--target must not be zero")
+        return EXIT_INPUT
+    levels = None
+    if args.levels is not None:
+        try:
+            levels = [float(v) for v in args.levels.split(",") if v.strip() != ""]
+        except ValueError:
+            _stderr("Invalid --levels (use e.g. 3.0,6.0): " + str(args.levels))
+            return EXIT_INPUT
+
+    try:
+        lines = _read_lines(args.input)
+        mdl = parse_input(lines)
+        mdl.filepath = os.path.abspath(args.input)
+    except IOError as ex:
+        _stderr(str(ex))
+        return EXIT_INPUT
+    except StbParseError as ex:
+        _stderr("Parse error: " + str(ex))
+        return EXIT_INPUT
+
+    target = args.target
+    control = args.control
+    if target is not None:
+        # The target of displacement control is typed in mm.
+        settings = getattr(mdl, "push", None)
+        by_disp = control == "disp" or (
+            control is None and settings is not None and settings.control == 1)
+        if by_disp:
+            target = target * 1.0e-3
+
+    try:
+        res = pushover_model(
+            mdl,
+            static_load_cases=cases["--static-lc"],
+            lateral_load_cases=cases["--lateral-lc"],
+            control=control,
+            target=target,
+            steps=args.steps,
+            node=args.node,
+            direction=args.direction,
+            pdelta=args.pdelta,
+            levels=levels,
+        )
+        txt = format_pushover_results(mdl, step=args.step)
+    except StbSolveError as ex:
+        _stderr("Analysis error: " + str(ex))
+        return EXIT_SOLVE
+
+    if not args.quiet:
+        for w in res.warnings:
+            _stderr("Warning: " + w)
+
+    if args.verbose:
+        k = int(abs(res.load_factor).argmax())
+        print("Pushover analysis: " + args.input)
+        print("  steps:        {0}".format(res.num_steps))
+        print("  springs:      {0} ({1} yielded)".format(
+            len(res.springs), int((res.spring_segment[-1] > 0).sum()) if len(res.springs) else 0))
+        print("  largest load factor: {0:.6g} at {1:.4g} mm (node {2}, {3})".format(
+            res.load_factor[k], res.control_disp[k] * 1.0e3, res.control_node,
+            "XYZ"[res.control_direction]))
+
+    if args.output != None:
+        out_path = args.output
+        out_dir = os.path.dirname(os.path.abspath(out_path))
+        if out_dir != "" and not os.path.isdir(out_dir):
+            os.makedirs(out_dir)
+        f = open(out_path, "w")
+        f.write(txt)
+        f.close()
+        if args.verbose:
+            print("  written:      " + out_path)
     else:
         sys.stdout.write(txt)
 
@@ -531,10 +643,61 @@ def _build_parser():
              "drift). Default: the DLVL record, else the project file's storeys",
     )
     p_dyn.add_argument(
+        "--static-lc", metavar="LC[:FACTOR],...",
+        help="Static load cases whose member forces are added to the force "
+             "envelopes, e.g. 0,1:0.5; 'mass' = the load cases that define the "
+             "mass; 'none' = none (default: the DSTA records)",
+    )
+    p_dyn.add_argument(
         "--no-history", action="store_true",
         help="Write the maximum values only, without the time histories",
     )
     p_dyn.set_defaults(func=cmd_dynamic)
+
+    p_psh = sub.add_parser(
+        "pushover",
+        parents=[common],
+        help="Run static elasto-plastic (load increment) analysis",
+    )
+    p_psh.add_argument("input", help="Input model file")
+    p_psh.add_argument("-o", "--output", help="Output results file (.psh; default: stdout)")
+    p_psh.add_argument(
+        "--static-lc", metavar="LC[:FACTOR],...",
+        help="Load cases put on before the lateral loads, e.g. 0,1:0.5 "
+             "(replaces the PSTA records; 'none' = none)",
+    )
+    p_psh.add_argument(
+        "--lateral-lc", metavar="LC[:FACTOR],...",
+        help="Load cases multiplied by the load factor (replaces the PLAT records)",
+    )
+    p_psh.add_argument(
+        "--control", choices=["load", "disp"],
+        help="load: raise the load factor to --target; disp: move the control "
+             "node by --target mm (default: PUSH record, else load)",
+    )
+    p_psh.add_argument(
+        "--target", type=float,
+        help="Largest load factor (load control, default 1) or displacement in mm (disp control)",
+    )
+    p_psh.add_argument("--steps", type=int, help="Number of increments (default: PUSH record, else 50)")
+    p_psh.add_argument("--node", type=int, help="Control node id (default: a node at the top)")
+    p_psh.add_argument(
+        "--direction", choices=["x", "y", "z"],
+        help="Direction of the control displacement (default: that of the lateral loads)",
+    )
+    p_psh.add_argument(
+        "--pdelta", action=argparse.BooleanOptionalAction, default=None,
+        help="Include the P-Delta effect of the axial forces under the initial loads",
+    )
+    p_psh.add_argument(
+        "--levels", metavar="Z1,Z2,...",
+        help="Floor elevations in m for the level table (replaces the DLVL record)",
+    )
+    p_psh.add_argument(
+        "--step", type=int,
+        help="Step whose displacements, member forces and springs are written (default: the last)",
+    )
+    p_psh.set_defaults(func=cmd_pushover)
 
     if importlib.util.find_spec("stb_cli.full_commands") is not None:
         importlib.import_module("stb_cli.full_commands").register(sub, common)

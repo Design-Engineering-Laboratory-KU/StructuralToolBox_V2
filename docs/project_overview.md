@@ -73,6 +73,8 @@ flowchart LR
 | `mdl.py` | モデル全体 `Mdl`。節点、部材、荷重、拘束、ダイアフラム等を保持 |
 | `solve.py` | 剛性行列・荷重ベクトルを組み、連立方程式を解く |
 | `modal.py` | 固有値解析（固有周期、振動数、モード形） |
+| `dynamic.py`, `wave.py` | 時刻歴応答解析（Newmark-β 法）、地震波 `.acc` の読み込み |
+| `pushover.py`, `nlspring.py` | 荷重増分解析（静的弾塑性、P-Δ）、非線形ばねの骨格曲線と状態 |
 | `nd.py` | 節点 |
 | `elm.py` | 梁・柱などの1D部材（要素剛性は [`element_stiffness_matrix.md`](element_stiffness_matrix.md)） |
 | `mat.py` | 材料 |
@@ -91,7 +93,7 @@ flowchart LR
 
 | ファイル | 役割 |
 | --- | --- |
-| `run.py` | `parse_input`, `solve_model`, `format_results`, `run_from_file`, `modal_model` |
+| `run.py` | `parse_input`, `solve_model`, `format_results`, `run_from_file`, `modal_model`, `dynamic_model`, `pushover_model` |
 | `results.py` | 解いた結果の読み出し（部材端力、支点反力、膜要素のせん断） |
 | `errors.py` | パースエラー・解析エラー用の例外 |
 | `runtime.py` | 動いている Python が同梱のものかの判定（`stb doctor`） |

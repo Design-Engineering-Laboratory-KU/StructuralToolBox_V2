@@ -1,6 +1,6 @@
 ---
 name: stb-dat-format
-description: Structural Toolbox の入力ファイル .dat（MATE, SECT, NODE, ELEM, EJNT, CONS, PLOD, ELOD, EPLD, ALOD, GLOD, DLOD, DIAP, DMEM, DCON, WWLL, NMAS, LNME, LCMB など）と出力 .out / .eig（NDSP, REAC, EFRC, EWLD, MODE, MSHP）の形式。.dat を書く・直す・読むとき、単位やコード値を確かめるとき、レコードの種類や列を追加・変更するときに使う。
+description: Structural Toolbox の入力ファイル .dat（MATE, SECT, NODE, ELEM, EJNT, CONS, PLOD, ELOD, EPLD, ALOD, GLOD, DLOD, DIAP, DMEM, DCON, WWLL, NMAS, SKEL, NLEJ, NLAX, NLWW, PUSH, LNME, LCMB など）と出力 .out / .eig / .dyn / .psh（NDSP, REAC, EFRC, EWLD, MODE, MSHP）の形式。.dat を書く・直す・読むとき、単位やコード値を確かめるとき、レコードの種類や列を追加・変更するときに使う。
 ---
 
 # `.dat` 入力と `.out` / `.eig` 出力
@@ -41,7 +41,8 @@ description: Structural Toolbox の入力ファイル .dat（MATE, SECT, NODE, E
 - `ELOD` / `EPLD` の `E_G` は `0` = 部材座標、`1` = 全体座標。`ELOD` の `T0, T1` は両方書くか両方省く（`0 <= T0 < T1 <= 1`）。三角形・台形は複数の `ELOD` を重ねる。
 - `ALOD` の境界部材は閉じた三角形か四角形 1 つ（部材 3〜4 本）。
 - `NMAS` は固有値解析だけに効く質量で、荷重ではない。`stb solve` は無視する。
-- `WAVE`（地震波 `.acc` の参照：方向 0/1/2、ファイル、倍率）、`DAMP`（減衰：TYPE 0 なし / 1 剛性比例 / 2 Rayleigh）、`DYNA`（刻み・継続時間）、`DOUT`（履歴を出す節点・要素）、`DLVL`（層ごとの集計をする床の高さ）は時刻歴応答解析 `stb dynamic` の設定。静的解析・固有値解析は無視する。地震波そのものは `.dat` に書かず、`.acc`（`DT`、`UNIT` = gal / m/s2 / g、値の並び）に置く。
+- `WAVE`（地震波 `.acc` の参照：方向 0/1/2、ファイル、倍率）、`DAMP`（減衰：TYPE 0 なし / 1 剛性比例 / 2 Rayleigh）、`DYNA`（刻み・継続時間）、`DOUT`（履歴を出す節点・要素・耐力壁：TYPE 0 / 1 / 2）、`DLVL`（層ごとの集計をする床の高さ）、`DSTA`（部材力・壁せん断力の包絡に足す静的荷重ケースと係数）は時刻歴応答解析 `stb dynamic` の設定。静的解析・固有値解析は無視する。地震波そのものは `.dat` に書かず、`.acc`（`DT`、`UNIT` = gal / m/s2 / g、値の並び）に置く。
+- `SKEL`（骨格曲線：ID ≥ 1、HYST 0、SIDE 0 両側 / 1 正側のみ / -1 負側のみ、F1, A2, F2, A3…。F は kNm（材端）または kN（軸・壁）、A は折れ点後の剛性 ÷ 初期剛性で負なら下り勾配）、`NLEJ`（材端回転 Ryi, Rzi, Ryj, Rzj に SKEL 番号。剛接の材端は降伏まで剛で、A は 6EI/L に対する比）、`NLAX`（部材の軸ばね。SIDE 1 で引張のみのブレース）、`NLWW`（耐力壁 `WWLL` のせん断ばね。MODEL 0 と 1 のみ）、`PSTA` / `PLAT`（先に載せる荷重ケース / 荷重倍率を掛ける荷重ケースと係数）、`PUSH`（CTRL 0 荷重制御 / 1 変位制御、TARGET は荷重倍率または mm、STEPS、NODE、DIR、PDELTA）は荷重増分解析 `stb pushover` の設定。静的解析・固有値解析・時刻歴応答解析は無視する（ばねは弾性のまま）。層の表は `DLVL` の高さを使う。
 - `LNME` の TYPE: 1 DL, 2 LL, 3 LL(E), 4 S, 5 W, 6 E, 7 custom（LABEL 必須）。固有値解析の質量は既定で TYPE 1 と 3 から取る。
 - `DIAP` の `HMAX`、`DCON` の `SPACING` は記録だけで解析に使われない。`DOPN`（開口）も読むだけで、開口は解析に反映されない（警告が出る）。
 - `WWLL` の `MODEL`: 0 等価ブレース、1 せん断パネル、3 壁エレメント（`MAT`, `T` 必須）。2 は予約。
@@ -52,7 +53,8 @@ description: Structural Toolbox の入力ファイル .dat（MATE, SECT, NODE, E
 | --- | --- |
 | `.out`（`stb solve`） | `SPRP` 断面性能、`NDSP` 変位、`REAC` 反力、`EFRC` 部材端力、`EWLD` 部材荷重の区間（断面力図用。`T0 = T1` の行は `EPLD`） |
 | `.eig`（`stb modal`） | `MODE` 周期・刺激係数・有効質量比、`MASS` 節点質量、`MSHP` モード形 |
-| `.dyn`（`stb dynamic`） | `BSMX` 最大ベースシア、`LVMX` 層ごとの最大（層せん断力・変位・層間変形角）、`NMAX` 節点の最大応答、`EMAX` / `EMIN` 部材端力の包絡、`THBS` / `THND` / `THEL` / `THEN` 時刻歴 |
+| `.dyn`（`stb dynamic`） | `BSMX` 最大ベースシア、`LVMX` 層ごとの最大（層せん断力・変位・層間変形角）、`NMAX` 節点の最大応答、`EMAX` / `EMIN` 部材力の包絡（材端 12 個＋中央の曲げ 2 個、地震動による分）、`ESTA` / `ECMX` / `ECMN` 長期荷重の部材力とそれを足した包絡、`WMAX` / `WCMB` 耐力壁のせん断力、`THBS` / `THND` / `THEL` / `THWL` / `THEN` 時刻歴 |
+| `.psh`（`stb pushover`） | `PSTP` ステップごとの荷重倍率・代表点変位・ベースシア・降伏ばね数、`PYLD` 降伏の順番（ばねが骨格曲線の折れ点を越えたステップ）、`PSPR` ばねの力・変形・塑性率、`PLVL` 層せん断力と層間変形角、`PWLL` 耐力壁のせん断力、`PNDS` / `PEFC` 指定ステップの節点変位と部材力（先に載せた荷重を含む） |
 
 ## レコードや列を追加・変更するとき
 

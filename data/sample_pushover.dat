@@ -1,0 +1,93 @@
+# --- Sample for the pushover analysis (stb pushover): two-storey steel frame ---
+#
+# One bay of 6 m, storeys of 3.5 m, in the XZ plane, fixed at the base.
+# Plastic hinges at both ends of the beams and at the column bases.
+#   LC 0: floor load on the beams (put on first, PSTA)
+#   LC 1: lateral loads, 1 : 2 over the height (multiplied by the load factor, PLAT)
+# Run:  stb pushover data/sample_pushover.dat -o tests/_tmp_out/sample_pushover.psh
+# Units: m, kN, kN/m, kNm; N/mm2 and mm where noted.
+
+# --- MATERIAL(MATE) ---
+# MATE,   ID,       NAME,        E,        G,    Gamma,    Alpha,       Fy
+#     ,     ,           ,    N/mm2,    N/mm2,    kN/m3,        -,    N/mm2
+
+MATE,      0,      SN400,   205000,    79000,     78.5,  1.2e-05,      235
+
+# --- SECTION(SECT) ---
+# SECT,   ID,       NAME,    MAT,   TYPE,     DIM1,     DIM2,     DIM3,     DIM4
+#     ,     ,           ,       ,       ,       mm,       mm,       mm,       mm
+#   TYPE: 0=RECT  1=CIRC  2=I  3=CHS  4=RHS
+
+SECT,      0,   C-250x9,      0,      4,    250.0,    250.0,      9.0,      9.0
+SECT,      1, G-300x150,      0,      2,    300.0,    150.0,      6.5,      9.0
+
+# --- NODE ---
+# NODE,   ID,         X,         Y,         Z
+#     ,     ,         m,         m,         m
+
+NODE,      1,       0.0,       0.0,       0.0
+NODE,      2,       6.0,       0.0,       0.0
+NODE,      3,       0.0,       0.0,       3.5
+NODE,      4,       6.0,       0.0,       3.5
+NODE,      5,       0.0,       0.0,       7.0
+NODE,      6,       6.0,       0.0,       7.0
+
+# --- ELEMENT(ELEM) ---
+# ELEM,   ID,     Ni,     Nj,    SEC,     Beta
+#     ,     ,       ,       ,       ,      deg
+
+ELEM,      1,      1,      3,      0,      0.0
+ELEM,      2,      2,      4,      0,      0.0
+ELEM,      3,      3,      5,      0,      0.0
+ELEM,      4,      4,      6,      0,      0.0
+ELEM,      5,      3,      4,      1,      0.0
+ELEM,      6,      5,      6,      1,      0.0
+
+# --- SUPPORT(CONS) ---
+# CONS, NODE,   DX,   DY,   DZ,   RX,   RY,   RZ   (1 = fixed)
+
+CONS,      1,    1,    1,    1,    1,    1,    1
+CONS,      2,    1,    1,    1,    1,    1,    1
+
+# --- ELEMENT LOAD(ELOD) ---
+# ELOD, ELEM,   LC,  E/G,    WXi,    WYi,    WZi,    WXj,    WYj,    WZj
+#     ,     ,     ,     ,   kN/m,   kN/m,   kN/m,   kN/m,   kN/m,   kN/m
+
+ELOD,      5,    0,    1,    0.0,    0.0,  -20.0,    0.0,    0.0,  -20.0
+ELOD,      6,    0,    1,    0.0,    0.0,  -15.0,    0.0,    0.0,  -15.0
+
+# --- POINT LOAD(PLOD) ---
+# PLOD, NODE,   LC,     PX,     PY,     PZ,     MX,     MY,     MZ
+#     ,     ,     ,     kN,     kN,     kN,    kNm,    kNm,    kNm
+
+PLOD,      3,    1,   50.0,    0.0,    0.0,    0.0,    0.0,    0.0
+PLOD,      5,    1,  100.0,    0.0,    0.0,    0.0,    0.0,    0.0
+
+# --- SKELETON CURVE(SKEL) ---
+# SKEL, ID, NAME, HYST, SIDE, F1, A2[, F2, A3, ...]
+#   F: kNm for member-end hinges;  A: stiffness after the break point / 6EI/L
+#   Mp = Zp x Fy:  beam 542 cm3 x 235 = 127 kNm,  column 786 cm3 x 235 = 185 kNm
+
+SKEL,      1,   BEAM-MP,    0,    0,    127.0,     0.01
+SKEL,      2,    COL-MP,    0,    0,    185.0,     0.01
+
+# --- NONLINEAR MEMBER-END SPRING(NLEJ) ---
+# NLEJ, ELEM, Ryi, Rzi, Ryj, Rzj   (SKEL ids; blank = linear)
+
+NLEJ,      1,      2,       ,       ,
+NLEJ,      2,      2,       ,       ,
+NLEJ,      5,      1,       ,      1,
+NLEJ,      6,      1,       ,      1,
+
+# --- PUSHOVER (PSTA, PLAT, PUSH) and levels (DLVL) ---
+# PUSH, CTRL, TARGET, STEPS, NODE, DIR, PDELTA
+#   CTRL 1 = displacement control: node 5 is moved 200 mm in X in 80 steps
+
+PSTA,      0,      1.0
+PLAT,      1,      1.0
+PUSH,      1,    200.0,     80,      5,    X,      1
+DLVL,      3.5,      7.0
+
+# --- LOAD CASE NAME(LNME) ---
+LNME,      0,      1,      DL
+LNME,      1,      6,     EQX

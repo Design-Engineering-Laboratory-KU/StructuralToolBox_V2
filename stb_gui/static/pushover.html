@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#e1dee4">
+  <meta name="color-scheme" content="dark light">
+  <title>荷重増分解析</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/modal.css">
+  <link rel="stylesheet" href="/static/dynamic.css">
+  <link rel="stylesheet" href="/static/pushover.css">
+</head>
+<body class="modal-body">
+  <header class="modal-toolbar">
+    <div class="modal-toolbar-left">
+      <h1 class="modal-title">荷重増分解析（静的弾塑性）</h1>
+      <span id="psPath" class="modal-path"></span>
+    </div>
+    <div class="modal-toolbar-right">
+      <button type="button" id="btnPsRun" class="btn-primary">解析</button>
+      <button type="button" id="btnPsSave" class="btn-secondary" disabled>結果を保存 (.psh)</button>
+    </div>
+  </header>
+
+  <section class="dy-settings">
+    <table class="dy-form">
+      <tr>
+        <th>荷重</th>
+        <td class="dy-row">
+          <label>先に載せる荷重ケース（長期） <input type="text" id="psStatic" class="dy-static" placeholder="なし"></label>
+          <label>増やす荷重ケース（水平） <input type="text" id="psLateral" class="dy-static" placeholder="例: 1"></label>
+          <span class="dy-note">例: <code>0,3</code>、係数つきは <code>0,3:0.5</code>。<span id="psCases"></span></span>
+        </td>
+      </tr>
+      <tr>
+        <th>進め方</th>
+        <td class="dy-row">
+          <select id="psControl">
+            <option value="1" selected>変位制御</option>
+            <option value="0">荷重制御</option>
+          </select>
+          <label><span id="psTargetLabel">目標変位 (mm)</span> <input type="number" id="psTarget" step="any"></label>
+          <label>増分の数 <input type="number" id="psSteps" min="1" step="1" value="50"></label>
+        </td>
+      </tr>
+      <tr>
+        <th>代表点</th>
+        <td class="dy-row">
+          <label>節点 <input type="number" id="psNode" step="1" placeholder="最上部"></label>
+          <label>方向
+            <select id="psDirection">
+              <option value="" selected>荷重の向き</option>
+              <option value="x">X</option>
+              <option value="y">Y</option>
+              <option value="z">Z</option>
+            </select>
+          </label>
+          <label title="長期荷重による軸力で、水平変位に応じた付加曲げ（P-Δ 効果）を考えます"><input type="checkbox" id="psPdelta"> P-Δ 効果</label>
+        </td>
+      </tr>
+    </table>
+  </section>
+
+  <div class="modal-view-bar">
+    <button type="button" id="btnPsPlay" class="dy-play" disabled>▶ 再生</button>
+    <input type="range" id="psStep" min="0" max="1" step="1" value="0" disabled>
+    <span id="psStepLabel" class="dy-time">ステップ 0</span>
+    <label title="変形の表示倍率。空欄にすると自動で決めます">変形倍率 ×<input type="number" id="psFactor" class="dy-factor" min="0" step="any" placeholder="自動"></label>
+    <label title="降伏したばねの位置に白丸を表示します"><input type="checkbox" id="psMarkers" checked> 降伏位置</label>
+  </div>
+
+  <div class="modal-view-bar dy-force-bar">
+    <label>部材力図
+      <select id="psForce" disabled>
+        <option value="" selected>なし</option>
+        <option value="N">N（軸力）</option>
+        <option value="Qy">Qy（せん断力）</option>
+        <option value="Qz">Qz（せん断力）</option>
+        <option value="My">My（曲げモーメント）</option>
+        <option value="Mz">Mz（曲げモーメント）</option>
+      </select>
+    </label>
+    <label title="図の大きさの倍率。1 で、最大値がモデル寸法の 8 % になります">図の大きさ ×<input type="number" id="psForceSize" class="dy-factor" min="0" step="any" value="1" disabled></label>
+    <span id="psForceNote" class="dy-time"></span>
+  </div>
+
+  <main class="modal-main">
+    <p id="psStatus" class="modal-status">読み込み中…</p>
+    <p id="psHint" class="modal-hint"></p>
+    <div id="psWarnings"></div>
+    <div id="psSummary" class="modal-summary"></div>
+    <div class="dy-chart-bar">
+      <label>グラフ
+        <select id="psSeries"></select>
+      </label>
+      <span id="psChartNote" class="dy-time"></span>
+    </div>
+    <canvas id="psChart" class="dy-chart ps-chart" width="700" height="260"></canvas>
+    <p class="ps-legend"><span class="ps-dot ps-dot1"></span>降伏（第 1 折れ点）<span class="ps-dot ps-dot2"></span>第 2 折れ点<span class="ps-dot ps-dot3"></span>第 3 折れ点以降<span class="ps-dot ps-cursor"></span>表示中のステップ</p>
+    <div id="psTable"></div>
+  </main>
+
+  <script type="module" src="/static/pushover.js"></script>
+</body>
+</html>

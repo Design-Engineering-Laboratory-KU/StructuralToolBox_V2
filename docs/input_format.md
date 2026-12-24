@@ -579,9 +579,129 @@ otherwise no level response is written.
 DOUT, TYPE, ID[, ID, ...]
 ```
 
-`TYPE` `0` = nodes, `1` = elements. Time histories are written for these ids.
-Maximum values are written for every node and element regardless. Without any
-`DOUT` record the history of the highest node is written.
+`TYPE` `0` = nodes, `1` = elements, `2` = rated walls (`WWLL` ids). Time
+histories are written for these ids. Maximum values are written for every
+node, element and wall regardless. Without any `DOUT` record the history of
+the highest node is written.
+
+### `DSTA` — static load cases to combine
+
+```
+DSTA, LC[, FACTOR]
+```
+
+One record per load case; `FACTOR` defaults to `1.0`. The static member
+forces and wall shears of these load cases, each times its factor, are
+written next to the envelopes of the time-history analysis and added to them
+(`ESTA`, `ECMX`, `ECMN`, `WCMB`). Typically the long-term cases, e.g. dead
+load and seismic live load. The response itself (displacements, base shear,
+`EMAX`/`EMIN`, histories) stays that of the ground motion alone. The model is
+solved statically for this, so these load cases must solve.
+
+---
+
+## Nonlinear springs and pushover analysis (optional)
+
+These records are read by `stb pushover` (static elasto-plastic analysis by
+load increments). `stb solve`, `stb modal` and `stb dynamic` ignore them:
+the springs keep their elastic stiffness there.
+
+Members stay elastic. Yielding is put into springs at three places: the
+rotations at member ends (`NLEJ`), the axial stiffness of a member such as a
+brace (`NLAX`), and the shear of a rated wall (`NLWW`). Each names a skeleton
+curve (`SKEL`).
+
+### `SKEL` — skeleton curve
+
+```
+SKEL, ID, NAME, HYST, SIDE, F1, A2[, F2, A3[, F3, A4 ...]]
+```
+
+| Col | Unit | Description |
+|-----|------|-------------|
+| ID | — | Skeleton id, `1` or more |
+| HYST | — | Hysteresis rule. `0` = unload at the initial stiffness, and slide at zero force (the only rule so far) |
+| SIDE | — | `0` = both signs (symmetric), `1` = positive side only, `-1` = negative side only. With `1` an axial spring works in tension only and is slack in compression |
+| F1, F2, ... | kN or kNm | Force at the break points: kNm for `NLEJ`, kN for `NLAX` and `NLWW`. `F1` is the yield force |
+| A2, A3, ... | — | Stiffness after each break point divided by the initial stiffness |
+
+The spring keeps the stiffness the model gives it up to `F1`. Beyond `F1` its
+stiffness is `A2` times the initial one up to `F2`, then `A3` times, and so
+on; the last ratio holds from there on. `0` as the last ratio is a plateau
+(perfectly plastic). A negative ratio is a falling branch: the next force
+must then be lower, and a falling last branch stops at zero force.
+
+```
+SKEL, 1, MP100,  0, 0, 100.0, 0.0                    # hinge, Mp = 100 kNm, perfectly plastic
+SKEL, 2, WALL,   0, 0, 4.0, 0.3, 6.0, -0.2, 2.0, 0.0 # yields at 4 kN, peak 6 kN, falls to 2 kN
+SKEL, 3, BRACE,  0, 1, 50.0, 0.01                    # tension only, yields at 50 kN
+```
+
+For a member end that is rigid in the model (no `EJNT` spring), the hinge is
+rigid until `F1`, and the ratios refer to 6EI/L of the member (EI about the
+axis of the rotation, L the member length).
+
+### `NLEJ` — nonlinear member-end rotation
+
+```
+NLEJ, ELEM, Ryi, Rzi, Ryj, Rzj
+```
+
+A `SKEL` id for each end rotation (the columns of `EJNT`); blank or `0`
+leaves that rotation linear. The end may be rigid or carry an `EJNT` spring,
+whose stiffness is then the initial stiffness of the hinge. A pinned end
+(`EJNT` value `0`) cannot take a hinge.
+
+### `NLAX` — nonlinear axial stiffness
+
+```
+NLAX, ELEM, SKEL
+```
+
+The axial force of the member follows the skeleton; EA/L is the initial
+stiffness. Tension is positive, so `SIDE = 1` makes a tension-only brace.
+
+### `NLWW` — nonlinear rated wall
+
+```
+NLWW, WALL, SKEL
+```
+
+The shear of the rated wall (`WWLL` id) follows the skeleton, in kN. The
+wall's own stiffness is the initial stiffness. Supported for the shear panel
+model (`MODEL = 1`) and for equivalent braces (`MODEL = 0`, where each brace
+follows the wall's curve scaled to its share); not for the wall element
+(`MODEL = 3`).
+
+### `PSTA`, `PLAT` — load cases of the pushover analysis
+
+```
+PSTA, LC[, FACTOR]
+PLAT, LC[, FACTOR]
+```
+
+`PSTA`: load cases put on first and held (long-term loads). `PLAT`: load
+cases multiplied by the load factor λ (the lateral load pattern). One record
+per load case; `FACTOR` defaults to `1.0`. At least one `PLAT` is needed.
+
+### `PUSH` — pushover settings
+
+```
+PUSH, CTRL, TARGET, STEPS[, NODE, DIR, PDELTA]
+```
+
+| Col | Unit | Description |
+|-----|------|-------------|
+| CTRL | — | `0` = load control (λ is raised to `TARGET`), `1` = displacement control (the control node is moved to `TARGET`) |
+| TARGET | — or mm | Largest load factor (default `1`), or the displacement of the control node in mm |
+| STEPS | — | Number of increments (default `50`) |
+| NODE | — | Control node (default: a node at the top) |
+| DIR | — | Direction of the control displacement: `0`/`X`, `1`/`Y`, `2`/`Z` (default: the direction of the lateral loads) |
+| PDELTA | — | `1` = include the P-Δ effect of the axial forces under the `PSTA` loads |
+
+Load control cannot pass a peak of the load–displacement curve; use
+displacement control to follow yielding to a mechanism or a falling branch.
+The level table uses the elevations of `DLVL` (see above).
 
 ---
 
@@ -761,8 +881,9 @@ Solves M ü + C u̇ + K u = −M r a_g(t) for the displacement u relative to the
 ground, with the stiffness, diaphragm ties, supports and mass of the
 eigenvalue analysis (see above for where the mass comes from). The model is
 not reduced to a stick model: every node and member takes part. The response
-is linear elastic, and it is the response to the ground motion alone — member
-loads and static load cases are not included.
+is linear elastic, and it is the response to the ground motion alone. Static
+load cases can be added to the member forces and wall shears afterwards
+(`DSTA` or `--static-lc`).
 
 Integration is Newmark's average acceleration method (β = 1/4), which is
 stable for any time step; accuracy needs a step of about 1/20 of the shortest
@@ -776,6 +897,7 @@ than 1/20 of the first period.
 | `--damping H` | Stiffness-proportional damping with ratio H at the first mode (replaces `DAMP`) |
 | `--mass-lc`, `--vertical` | As for `stb modal`. A Z ground motion puts mass on Z by itself |
 | `--levels Z1,Z2,...` | Floor elevations for the level response (replaces `DLVL`) |
+| `--static-lc LC[:FACTOR],...` | Static load cases added to the force envelopes, e.g. `0,1:0.5`. `mass` = the load cases that define the mass, `none` = none (replaces `DSTA`) |
 | `--no-history` | Write the maximum values only |
 
 Output (`.dyn`, `#` lines are comments):
@@ -786,11 +908,22 @@ Output (`.dyn`, `#` lines are comments):
 | `BSMX` | Largest base shear per direction, its time, and the base shear coefficient |
 | `LVMX` | Per level: largest storey shear, displacement and drift angle (when levels are given) |
 | `NMAX` | Per node: largest displacement and velocity (relative to the ground) and absolute acceleration |
-| `EMAX`, `EMIN` | Per element: envelope of the member-end forces (signs as `EFRC`) |
+| `EMAX`, `EMIN` | Per element: envelope of the 12 member-end forces and the moments at mid-length (`Myc`, `Mzc`), signs as `EFRC`. Ground motion alone; each value is the largest (smallest) over time, not at one common time |
+| `ESTA` | Per element: the static forces of the load cases to combine (only with `DSTA` / `--static-lc`) |
+| `ECMX`, `ECMN` | Per element: `ESTA` + `EMAX` and `ESTA` + `EMIN` |
+| `WMAX` | Per rated wall (`WWLL`): largest and smallest shear, and the shear angle \|Q\| / (K H). Ground motion alone |
+| `WCMB` | Per rated wall: static shear, and static shear + largest and + smallest (only with `DSTA` / `--static-lc`) |
 | `THBS` | History of ground acceleration and base shear |
 | `THND` | History of the nodes named in `DOUT` |
-| `THEL` | History of the member-end forces of the elements named in `DOUT` |
+| `THEL` | History of the member forces of the elements named in `DOUT` (ground motion alone) |
+| `THWL` | History of the shear of the walls named in `DOUT` (ground motion alone) |
 | `THEN` | History of input, kinetic, damping and strain energy |
+
+The wall shear is positive when the top of the wall moves from its first to
+its second bottom corner relative to the bottom. It is K × shear deformation
+for a shear panel, the in-plane shear of the wall column for a wall element,
+and the sum of the horizontal components of the brace forces for equivalent
+braces.
 
 The base shear is minus the sum of mass × absolute acceleration over the free
 degrees of freedom. The header gives the energy balance error (largest
@@ -807,6 +940,79 @@ taken from the records. `format_dynamic_results(mdl)` gives the `.dyn` text.
 
 `data/sample_wave.acc` is a synthetic record for trying the command out. It
 is not a recorded earthquake and not a design ground motion.
+
+---
+
+## Pushover analysis (`stb pushover`)
+
+```bash
+.venv/bin/stb pushover mymodel.dat -o mymodel.psh
+.venv/bin/stb pushover mymodel.dat --static-lc 0,3 --lateral-lc 1 --control disp --target 100 --steps 50 --pdelta -o mymodel.psh
+```
+
+Static elasto-plastic analysis by load increments: the initial load cases are
+put on, then the lateral load cases are multiplied by a load factor λ that
+grows step by step, with Newton iterations to equilibrium in every step. The
+model is the one of the static solve (not reduced to a stick model) with the
+nonlinear springs of `NLEJ`, `NLAX` and `NLWW`. Without any of them the
+result is the elastic one, and a warning says so.
+
+| Option | Effect |
+|--------|--------|
+| `--static-lc LC[:FACTOR],...` | Load cases put on first (replaces `PSTA`; `none` = none) |
+| `--lateral-lc LC[:FACTOR],...` | Load cases multiplied by λ (replaces `PLAT`) |
+| `--control load\|disp` | Load control or displacement control (default: `PUSH`, else load) |
+| `--target` | Largest load factor, or the displacement in mm for `disp` |
+| `--steps` | Number of increments (default 50) |
+| `--node`, `--direction x\|y\|z` | Control node and direction |
+| `--pdelta`, `--no-pdelta` | P-Δ effect of the axial forces under the initial loads |
+| `--levels Z1,Z2,...` | Floor elevations for the level table (replaces `DLVL`) |
+| `--step N` | Step whose displacements, member forces and springs are written (default: the last) |
+
+Output (`.psh`, `#` lines are comments):
+
+| Record | Content |
+|--------|---------|
+| `PSTP` | Per step: load factor, control displacement (mm), base shear of the lateral loads (kN), iterations, number of yielded springs. Step 0 is the state under the initial loads |
+| `PYLD` | Yielding in order: the step in which a spring passed a break point of its skeleton (`POINT` 1 = yield) |
+| `PSPR` | Per spring at the written step: force (kNm or kN), deformation (rad or mm), ductility, last break point passed |
+| `PLVL` | Per level: storey shear of the lateral loads, displacement and drift angle measured from step 0 (when levels are given) |
+| `PWLL` | Per rated wall: shear (kN) |
+| `PNDS` | Nodal displacements at the written step (mm, rad), initial loads included |
+| `PEFC` | Member forces at the written step, columns and signs as `EFRC`, initial loads included |
+
+Springs are named by `KIND` (`EJNT`, `AXIAL`, `WALL`), the element or wall id
+and the component (`Ryi`, `Rzi`, `Ryj`, `Rzj`, `N`, `Q`). The ductility is
+force / yield force up to yield, and 1 + (deformation beyond yield) / (yield
+force / reference stiffness) after it, with the largest deformation reached.
+
+If a step cannot be brought to equilibrium even after halving it repeatedly,
+the analysis ends there with a warning (`# WARNING: Stopped after step ...`)
+and the steps reached are written. Under load control this is what happens
+at the collapse load.
+
+Things to know:
+
+- **P-Δ** uses the axial force of each member under the initial loads, kept
+  constant while the lateral loads grow, on the relative sideways displacement
+  of the member's ends. This is the storey effect; the bowing of a single
+  member between its ends needs intermediate nodes.
+- **Perfectly plastic hinges on every member meeting at a joint** leave the
+  rotation of that joint undetermined once all have yielded. Give the hinges a
+  small positive ratio (e.g. `0.001`), or put the hinges on one side.
+- The hinge of a rigid member end has a very large but finite stiffness
+  (10⁶ × 6EI/L) before yield, so elastic results differ from `stb solve` in
+  about the sixth digit.
+- Loading is monotonic in practice; the hysteresis rule matters only where a
+  spring unloads because forces are redistributed.
+
+From Python: `pushover_model(mdl, lateral_load_cases={1: 1.0}, control="disp",
+target=0.1, steps=50)` (target in m) returns the result (also kept in
+`mdl.pushover`): `load_factor`, `control_disp`, `base_shear`, `disps`,
+`elem_forces`, `springs`, `spring_force`, `spring_def`, `spring_ductility`,
+`spring_segment`, `events`, `wall_shear`, `level_shear`, `level_disp`,
+`level_drift()`, `stopped`. `format_pushover_results(mdl, step=None)` gives
+the `.psh` text.
 
 ---
 

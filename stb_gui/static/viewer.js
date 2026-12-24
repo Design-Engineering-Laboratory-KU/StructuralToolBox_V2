@@ -27,6 +27,7 @@ const COLORS = {
   woodWallEdge: 0x525252,
   nodeLabel: 0x000000,
   force: 0x4D829E,
+  responseForce: 0xe0a040,   // force diagram of the response, apart from the blue deformed shape
   windWindward: 0xe08040,
   windLeeward: 0x4080c0,
   windFlow: 0x5a48a8,
@@ -187,6 +188,7 @@ const el = {
   btnInput: document.getElementById("btnInput"),
   btnModal: document.getElementById("btnModal"),
   btnDynamic: document.getElementById("btnDynamic"),
+  btnPushover: document.getElementById("btnPushover"),
   btnProject: document.getElementById("btnProject"),
   btnLoads: document.getElementById("btnLoads"),
   btnPractice: document.getElementById("btnPractice"),
@@ -421,6 +423,12 @@ const modalOverlay = {
   pointNode: null,
   lastFrame: -1,
   showMass: true,
+  // Member-force diagram of the response: { component, mode, size, values },
+  // see setResponseOverlayOptions. Drawn by rebuildResponseForces().
+  force: null,
+  forceLines: null,
+  forceItems: null,
+  forceLabelEntries: [],
   lines: null,
   lineBase: null,
   lineDisp: null,
@@ -5890,8 +5898,11 @@ function updateForceLabelEntry(entry, camera, renderer) {
 }
 
 function updateForceLabelPositions() {
-  if (!camera || !renderer || forceLabelEntries.length === 0) return;
+  if (!camera || !renderer) return;
   for (const entry of forceLabelEntries) {
+    updateForceLabelEntry(entry, camera, renderer);
+  }
+  for (const entry of modalOverlay.forceLabelEntries) {
     updateForceLabelEntry(entry, camera, renderer);
   }
 }
@@ -8858,7 +8869,7 @@ function addForceStemAndSpline(stemPts, splinePts, group) {
   }
 }
 
-function addForceValueLabelWithLeader(text, diagramPt, axisPt, span, group) {
+function addForceValueLabelWithLeader(text, diagramPt, axisPt, span, group, entries) {
   const sprite = makeTextSprite(text, span, {
     scaleFactor: forceLabelScaleFactor(),
     bg: null,
@@ -8879,7 +8890,37 @@ function addForceValueLabelWithLeader(text, diagramPt, axisPt, span, group) {
   updateForceLabelEntry(entry, camera, renderer);
   group.add(sprite);
   group.add(line);
-  forceLabelEntries.push(entry);
+  (entries || forceLabelEntries).push(entry);
+}
+
+// Side of a member on which a force diagram is drawn: the unit vector that a
+// positive value is plotted along. forceId as in FORCE_LABELS (1 N, 2 Qy,
+// 3 Qz, 5 My, 6 Mz); null for a component that has no diagram.
+function forceDiagramAxis(e, forceId) {
+  let axis;
+  let sign = 1;
+  if (forceId === 1) {
+    axis = new THREE.Vector3().fromArray(e.vz);
+    if (e.is_vxz && e.vx && e.vx[2] < PRES_ZERO) axis.multiplyScalar(-1);
+  } else if (forceId === 2) {
+    // Positive (clockwise) shear goes on the +local-axis side, i.e. above a
+    // beam as in Japanese practice; vertical members report flipped signs.
+    axis = new THREE.Vector3().fromArray(e.vy);
+    if (e.is_vxz) axis.multiplyScalar(-1);
+  } else if (forceId === 3) {
+    axis = new THREE.Vector3().fromArray(e.vz);
+    if (e.is_vxz) axis.multiplyScalar(-1);
+  } else if (forceId === 5) {
+    axis = new THREE.Vector3().fromArray(e.vz);
+    if (e.is_vxz) axis.multiplyScalar(-1);
+    sign = -1;
+  } else if (forceId === 6) {
+    axis = new THREE.Vector3().fromArray(e.vy);
+    if (e.is_vxz) axis.multiplyScalar(-1);
+  } else {
+    return null;
+  }
+  return { axis: axis, sign: sign };
 }
 
 function buildForceDiagrams(model) {
@@ -8932,28 +8973,10 @@ function buildForceDiagramsInner(model) {
     const stemPts = [];
     const splinePts = [];
     const labels = [];
-    let axis;
-    let diagramSign = 1;
-
-    if (forceId === 1) {
-      axis = new THREE.Vector3().fromArray(e.vz);
-      if (e.is_vxz && e.vx && e.vx[2] < PRES_ZERO) axis.multiplyScalar(-1);
-    } else if (forceId === 2) {
-      // Positive (clockwise) shear goes on the +local-axis side, i.e. above a
-      // beam as in Japanese practice; vertical members report flipped signs.
-      axis = new THREE.Vector3().fromArray(e.vy);
-      if (e.is_vxz) axis.multiplyScalar(-1);
-    } else if (forceId === 3) {
-      axis = new THREE.Vector3().fromArray(e.vz);
-      if (e.is_vxz) axis.multiplyScalar(-1);
-    } else if (forceId === 5) {
-      axis = new THREE.Vector3().fromArray(e.vz);
-      if (e.is_vxz) axis.multiplyScalar(-1);
-      diagramSign = -1;
-    } else if (forceId === 6) {
-      axis = new THREE.Vector3().fromArray(e.vy);
-      if (e.is_vxz) axis.multiplyScalar(-1);
-    }
+    const side = forceDiagramAxis(e, forceId);
+    if (!side) continue;
+    const axis = side.axis;
+    const diagramSign = side.sign;
 
     const sampled = [];
     for (const t of stations) {
@@ -9165,6 +9188,7 @@ const CHILD_WINDOW_NAMES = {
   practiceVerify: "stb_practice_verify",
   modal: "stb_modal",
   dynamic: "stb_dynamic",
+  pushover: "stb_pushover",
   wallQuantity: "stb_wall_quantity",
   report: "stb_report_output",
   results: "stb_gui_results",
@@ -10475,9 +10499,13 @@ function prefetchLoadsVerifyView(path) {
 function disposeModalOverlayObjects() {
   if (modalOverlay.lines) wideLineMaterials.delete(modalOverlay.lines.material);
   if (modalGroup) clearGroup(modalGroup);
+  if (modalOverlay.forceLines) wideLineMaterials.delete(modalOverlay.forceLines.material);
   modalOverlay.lines = null;
   modalOverlay.points = null;
   modalOverlay.lastAmp = null;
+  modalOverlay.forceLines = null;
+  modalOverlay.forceItems = null;
+  modalOverlay.forceLabelEntries = [];
 }
 
 function rebuildModalOverlay() {
@@ -10542,7 +10570,237 @@ function rebuildModalOverlay() {
     o.points.renderOrder = 31;
     modalGroup.add(o.points);
   }
+  if (frames && o.data.markers.length > 0) {
+    // Yielded springs: filled for the current step in tickResponseOverlay.
+    const count = o.data.markers.length;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    geo.setDrawRange(0, 0);
+    o.points = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({
+        size: 13, sizeAttenuation: false, depthTest: false, transparent: true,
+        map: yieldMarkerTexture(), alphaTest: 0.05,
+      })
+    );
+    o.points.frustumCulled = false;
+    o.points.renderOrder = 32;
+    modalGroup.add(o.points);
+  }
+  if (frames) rebuildResponseForces();
   tickModalOverlay(performance.now());
+}
+
+// ---------------------------------------------------------------------------
+// Member-force diagram of the time-history response, on the undeformed model:
+// the envelope (largest and smallest value over time) or the diagram at the
+// current time. Values come from the response window in kN and kNm:
+//   forceEnv    (elements, 14, 2)  largest, smallest; ground motion alone
+//   forceStat   (elements, 14)     static forces to add, or null
+//   forceFrames { component, frames (frames, elements, 2) }  i and j end values
+// The 14 values are the 12 end forces, then My and Mz at mid-length.
+
+const RESPONSE_FORCES = {
+  // component: [forceId, index at i, index at mid-length (-1: none), index at j, unit]
+  N: [1, 0, -1, 6, "kN"],
+  Qy: [2, 1, -1, 7, "kN"],
+  Qz: [3, 2, -1, 8, "kN"],
+  My: [5, 4, 12, 10, "kNm"],
+  Mz: [6, 5, 13, 11, "kNm"],
+};
+const RESPONSE_FORCE_SIZE = 0.08;   // largest ordinate as a share of the model size
+
+function responseForceSpec() {
+  const o = modalOverlay;
+  const f = o.force;
+  if (!f || !o.data || !o.data.frames || !o.data.forceEnv) return null;
+  const def = RESPONSE_FORCES[f.component];
+  if (!def) return null;
+  const ff = o.data.forceFrames;
+  const perTime = f.mode === "time" && !!ff && ff.component === f.component;
+  return { def: def, perTime: perTime, moment: def[2] >= 0 };
+}
+
+// Static part and envelope of element k at its two ends and at mid-length.
+function responseForceEnds(k, def) {
+  const d = modalOverlay.data;
+  const stat = d.forceStat;
+  const env = d.forceEnv;
+  const at = (c) => k * 14 + c;
+  const si = stat ? stat[at(def[1])] : 0;
+  const sj = stat ? stat[at(def[3])] : 0;
+  const sc = stat && def[2] >= 0 ? stat[at(def[2])] : 0.5 * (si + sj);
+  const out = { si: si, sc: sc, sj: sj, hi: [0, 0, 0], lo: [0, 0, 0] };
+  for (let m = 0; m < 2; m++) {
+    const vi = env[at(def[1]) * 2 + m];
+    const vj = env[at(def[3]) * 2 + m];
+    const vc = def[2] >= 0 ? env[at(def[2]) * 2 + m] : 0.5 * (vi + vj);
+    (m === 0 ? out.hi : out.lo).splice(0, 3, vi, vc, vj);
+  }
+  return out;
+}
+
+// Value at t (0..1) of a curve given at the two ends and mid-length: a
+// parabola for the static part (exact under a uniform load), straight lines
+// through the three points for the rest.
+function responseForceStaticAt(v, t) {
+  return v.si * (1 - t) * (1 - 2 * t) + 4 * v.sc * t * (1 - t) + v.sj * t * (2 * t - 1);
+}
+
+function responseForceLinearAt(p, t) {
+  return t <= 0.5 ? p[0] + (p[1] - p[0]) * 2 * t : p[1] + (p[2] - p[1]) * (2 * t - 1);
+}
+
+function writeResponseForceCurve(arr, at, item, vals) {
+  const div = vals.length - 1;
+  const p0 = item.p0;
+  const d = item.d;
+  const ax = item.ax;
+  let w = at * 6;
+  const put = (s, onCurve) => {
+    const t = s / div;
+    const v = onCurve ? vals[s] : 0;
+    arr[w++] = p0[0] + d[0] * t + ax[0] * v;
+    arr[w++] = p0[1] + d[1] * t + ax[1] * v;
+    arr[w++] = p0[2] + d[2] * t + ax[2] * v;
+  };
+  for (let s = 0; s < div; s++) { put(s, true); put(s + 1, true); }
+  for (let s = 0; s <= div; s++) { put(s, false); put(s, true); }
+}
+
+function rebuildResponseForces() {
+  const o = modalOverlay;
+  const spec = responseForceSpec();
+  if (!spec || !currentModel || !modalGroup) return;
+  const def = spec.def;
+  const f = o.force;
+  const byId = new Map();
+  for (const e of currentModel.elements) byId.set(e.id, e);
+  const nodes = o.data.nodes;
+
+  // One scale for the envelope and the diagram over time: the largest value
+  // of the envelope, static part included.
+  let peak = 0;
+  const ends = [];
+  for (let k = 0; k < o.data.elements.length; k++) {
+    const v = responseForceEnds(k, def);
+    ends.push(v);
+    const s = [v.si, v.sc, v.sj];
+    for (let c = 0; c < 3; c++) {
+      peak = Math.max(peak, Math.abs(s[c] + v.hi[c]), Math.abs(s[c] + v.lo[c]));
+    }
+  }
+  if (!(peak > 0)) return;
+  const size = f.size > 0 ? f.size : 1;
+  const fac = (size * RESPONSE_FORCE_SIZE * modelSpan(currentModel)) / peak;
+
+  // A straight diagram needs two points; a moment with a static part is curved.
+  const div = spec.moment ? (o.data.forceStat ? 8 : (spec.perTime ? 1 : 2)) : 1;
+  const curves = spec.perTime ? 1 : 2;
+  const perCurve = 2 * div + 1;   // div outline segments, div + 1 stems
+  const items = [];
+  for (let k = 0; k < o.data.elements.length; k++) {
+    const el3 = o.data.elements[k];
+    const e = byId.get(el3[2]);
+    if (!e || !e.vy || !e.vz || !isMemberElementVisible(el3[2])) continue;
+    // A member whose values never reach 0.2 % of the largest would only be
+    // painted over: leave it out (at any time it stays within its envelope).
+    const v = ends[k];
+    let own = 0;
+    for (const [c, sv] of [v.si, v.sc, v.sj].entries()) {
+      own = Math.max(own, Math.abs(sv + v.hi[c]), Math.abs(sv + v.lo[c]));
+    }
+    if (own < 0.002 * peak) continue;
+    const side = forceDiagramAxis(e, def[0]);
+    if (!side) continue;
+    const a = nodes[el3[0]];
+    const b = nodes[el3[1]];
+    const ax = side.axis.multiplyScalar(side.sign * fac);
+    items.push({
+      k: k,
+      p0: [a[1], a[2], a[3]],
+      d: [b[1] - a[1], b[2] - a[2], b[3] - a[3]],
+      ax: [ax.x, ax.y, ax.z],
+      v: ends[k],
+      at: items.length * curves * perCurve,
+    });
+  }
+  if (items.length === 0) return;
+
+  const pts = new Float32Array(items.length * curves * perCurve * 6);
+  // Wide lines need valid positions from the start: every segment at node i.
+  for (const item of items) {
+    for (let s = item.at * 6; s < (item.at + curves * perCurve) * 6; s += 3) {
+      pts[s] = item.p0[0]; pts[s + 1] = item.p0[1]; pts[s + 2] = item.p0[2];
+    }
+  }
+  o.forceLines = createWideLineSegments(
+    pts, COLORS.responseForce, modalGroup, 32, forceLineWidthPx(), ALPHA.opaque, "overlay"
+  );
+  o.forceItems = items;
+  o.forceDiv = div;
+  o.forcePerCurve = perCurve;
+  o.forceFac = fac;
+  o.forcePeak = peak;
+  if (!spec.perTime) fillResponseForceEnvelope(f.values);
+}
+
+function fillResponseForceEnvelope(showValues) {
+  const o = modalOverlay;
+  const div = o.forceDiv;
+  const buf = o.forceLines.geometry.attributes.instanceStart.data;
+  const arr = buf.array;
+  const hi = new Float64Array(div + 1);
+  const lo = new Float64Array(div + 1);
+  const span = modelSpan(currentModel);
+  for (const item of o.forceItems) {
+    const v = item.v;
+    for (let s = 0; s <= div; s++) {
+      const t = s / div;
+      const stat = responseForceStaticAt(v, t);
+      hi[s] = stat + responseForceLinearAt(v.hi, t);
+      lo[s] = stat + responseForceLinearAt(v.lo, t);
+    }
+    writeResponseForceCurve(arr, item.at, item, hi);
+    writeResponseForceCurve(arr, item.at + o.forcePerCurve, item, lo);
+    if (!showValues) continue;
+    // The larger of the two envelopes at each end (and mid-length when they differ).
+    const stations = div >= 2 ? [0, div / 2, div] : [0, div];
+    for (const s of stations) {
+      const val = Math.abs(hi[s]) >= Math.abs(lo[s]) ? hi[s] : lo[s];
+      if (Math.abs(val) < 0.05) continue;
+      const t = s / div;
+      const axisPt = new THREE.Vector3(
+        item.p0[0] + item.d[0] * t, item.p0[1] + item.d[1] * t, item.p0[2] + item.d[2] * t);
+      const pt = axisPt.clone().add(new THREE.Vector3().fromArray(item.ax).multiplyScalar(val));
+      addForceValueLabelWithLeader(
+        val.toFixed(1), pt, axisPt, span, modalGroup, o.forceLabelEntries);
+    }
+  }
+  buf.needsUpdate = true;
+}
+
+// The diagram at the time of the animation: frames i0 and i1 blended by w.
+function fillResponseForceAtTime(i0, i1, w) {
+  const o = modalOverlay;
+  const frames = o.data.forceFrames.frames;
+  const ne2 = o.data.elements.length * 2;
+  const div = o.forceDiv;
+  const buf = o.forceLines.geometry.attributes.instanceStart.data;
+  const arr = buf.array;
+  const vals = new Float64Array(div + 1);
+  for (const item of o.forceItems) {
+    const a = i0 * ne2 + item.k * 2;
+    const b = i1 * ne2 + item.k * 2;
+    const di = frames[a] * (1 - w) + frames[b] * w;
+    const dj = frames[a + 1] * (1 - w) + frames[b + 1] * w;
+    for (let s = 0; s <= div; s++) {
+      const t = s / div;
+      vals[s] = responseForceStaticAt(item.v, t) + di + (dj - di) * t;
+    }
+    writeResponseForceCurve(arr, item.at, item, vals);
+  }
+  buf.needsUpdate = true;
 }
 
 // Moves the overlay to the current phase. Returns true when a frame is needed.
@@ -10635,15 +10893,105 @@ function tickResponseOverlay(timeMs) {
   }
   buf.needsUpdate = true;
   o.lastAmp = factor;
+  if (o.forceLines) {
+    const spec = responseForceSpec();
+    if (spec && spec.perTime) fillResponseForceAtTime(i0, i1, w);
+  }
+  if (o.points && o.data.markers.length > 0) {
+    // Springs that have yielded by this step, at their place on the deformed shape.
+    const step = Math.floor(x + 1e-6);
+    const pos = o.points.geometry.attributes.position;
+    const nodes = o.data.nodes;
+    // The disc follows the background when the theme changes.
+    const map = yieldMarkerTexture();
+    if (o.points.material.map !== map) {
+      o.points.material.map = map;
+      o.points.material.needsUpdate = true;
+    }
+    let n = 0;
+    for (const m of o.data.markers) {
+      let point = 0;
+      for (const ev of m.events) if (ev[0] <= step && ev[1] > point) point = ev[1];
+      if (point === 0) continue;
+      let px = 0, py = 0, pz = 0;
+      for (const [k, wt] of m.at) {
+        const k3 = k * 3;
+        px += wt * (nodes[k][1] + (frames[a + k3] * (1 - w) + frames[b + k3] * w) * factor);
+        py += wt * (nodes[k][2] + (frames[a + k3 + 1] * (1 - w) + frames[b + k3 + 1] * w) * factor);
+        pz += wt * (nodes[k][3] + (frames[a + k3 + 2] * (1 - w) + frames[b + k3 + 2] * w) * factor);
+      }
+      pos.setXYZ(n, px, py, pz);
+      n++;
+    }
+    pos.needsUpdate = true;
+    o.points.geometry.setDrawRange(0, n);
+    o.markerCount = n;
+  }
+  if (o.data.kind === "pushover") {
+    // The step is part of the text at the bottom left: keep it current while playing.
+    const step = Math.floor(x + 1e-6);
+    if (step !== o.lastStep) {
+      o.lastStep = step;
+      if (currentModel) updateViewerInfoOverlay(currentModel);
+    }
+  }
   return true;
+}
+
+// Yielded springs of the pushover analysis: a disc in the background colour of
+// the view with a black outline (a light outline on the dark theme, where
+// black would not show). One texture per background colour.
+const yieldMarkerTextures = new Map();
+function yieldMarkerTexture() {
+  const bg = COLORS.background;
+  if (yieldMarkerTextures.has(bg)) return yieldMarkerTextures.get(bg);
+  const color = new THREE.Color(bg);
+  const dark = color.r * 0.299 + color.g * 0.587 + color.b * 0.114 < 0.4;
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext("2d");
+  g.beginPath();
+  g.arc(size / 2, size / 2, size / 2 - 6, 0, Math.PI * 2);
+  g.fillStyle = "#" + color.getHexString();
+  g.fill();
+  g.lineWidth = 8;
+  g.strokeStyle = dark ? "#f2f2f2" : "#000000";
+  g.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  yieldMarkerTextures.set(bg, texture);
+  return texture;
 }
 
 function modalOverlayLabel() {
   const o = modalOverlay;
   if (!o.data) return "";
+  if (o.data.frames && o.data.kind === "pushover") {
+    const last = o.data.frameTimes.length - 1;
+    const step = Math.min(Math.floor(responseOverlayTime(performance.now()) + 1e-6), last);
+    let text = "pushover step " + step + " / " + last
+      + (o.data.stepValues ? ": load factor " + Number(o.data.stepValues[step]).toFixed(4) : "")
+      + " (x" + responseOverlayFactor().toFixed(1) + ")";
+    const spec = responseForceSpec();
+    if (spec && o.forceLines) {
+      text += "\n" + o.force.component + " [" + spec.def[4] + "]: at this step, largest "
+        + o.forcePeak.toFixed(1);
+    }
+    return text;
+  }
   if (o.data.frames) {
-    return "response x" + responseOverlayFactor().toFixed(1)
+    let text = "response x" + responseOverlayFactor().toFixed(1)
       + (o.data.label ? " (" + o.data.label + ")" : "");
+    const spec = responseForceSpec();
+    if (spec && o.forceLines) {
+      text += "\n" + o.force.component + " [" + spec.def[4] + "]: "
+        + (spec.perTime ? "at the current time" : "envelope")
+        + (o.data.forceStatLabel ? ", " + o.data.forceStatLabel + " + ground motion"
+          : ", ground motion alone")
+        + ", largest " + o.forcePeak.toFixed(1);
+    }
+    return text;
   }
   const m = o.data.modes[o.mode];
   if (!m) return "";
@@ -10673,9 +11021,20 @@ function showResponseOverlay(path, data, opts) {
     frames: Float32Array.from(data.frames),
     maxDisp: Number(data.maxDisp) || 0,
     label: String(data.label || ""),
+    forceEnv: data.forceEnv ? Float32Array.from(data.forceEnv) : null,
+    forceStat: data.forceStat ? Float32Array.from(data.forceStat) : null,
+    forceStatLabel: String(data.forceStatLabel || ""),
+    forceFrames: null,
+    // Pushover (pushover.html): frames are load steps. stepValues is the load
+    // factor of each step; markers are the nonlinear springs,
+    // [{ at: [[node index, weight]], events: [[step, skeleton point]] }].
+    kind: data.kind === "pushover" ? "pushover" : "response",
+    stepValues: data.stepValues ? Array.from(data.stepValues) : null,
+    markers: copyResponseMarkers(data.markers),
     modes: [],
     shapes: [],
   };
+  modalOverlay.force = opts && opts.force ? normalizeResponseForce(opts.force) : null;
   modalOverlay.path = String(path || "");
   modalOverlay.mode = 0;
   modalOverlay.time = 0;
@@ -10685,9 +11044,47 @@ function showResponseOverlay(path, data, opts) {
   rebuildScene();
 }
 
+function copyResponseMarkers(markers) {
+  return (markers || []).map((m) => ({
+    at: m.at.map((a) => [Number(a[0]), Number(a[1])]),
+    events: m.events.map((e) => [Number(e[0]), Number(e[1])]),
+  }));
+}
+
+function normalizeResponseForce(force) {
+  return {
+    component: RESPONSE_FORCES[force.component] ? String(force.component) : "",
+    mode: force.mode === "time" ? "time" : "envelope",
+    size: Number(force.size) > 0 ? Number(force.size) : 1,
+    values: !!force.values,
+  };
+}
+
+// Forces of one component in every frame, fetched by the response window when
+// the diagram over time is asked for: Float32Array (frames, elements, 2).
+function setResponseForceFrames(component, frames) {
+  const o = modalOverlay;
+  if (!o.data || !o.data.frames) return;
+  o.data.forceFrames = frames
+    ? { component: String(component), frames: Float32Array.from(frames) }
+    : null;
+  rebuildModalOverlay();
+  if (currentModel) updateViewerInfoOverlay(currentModel);
+  requestRender();
+}
+
 function setResponseOverlayOptions(opts) {
   const o = modalOverlay;
   if (!o.data || !o.data.frames || !opts) return;
+  if (opts.force !== undefined) {
+    // { component: "" | N | Qy | Qz | My | Mz, mode: envelope | time, size, values }
+    o.force = opts.force ? normalizeResponseForce(opts.force) : null;
+    rebuildModalOverlay();
+  }
+  if (opts.markers !== undefined) {
+    o.data.markers = copyResponseMarkers(opts.markers);
+    rebuildModalOverlay();
+  }
   const now = performance.now();
   // Fix the running clock before the speed or the play state changes.
   const current = responseOverlayTime(now);
@@ -10729,7 +11126,7 @@ function setModalOverlayOptions(opts) {
 // closing one does not remove the other's picture.
 function clearModalOverlay(kind) {
   if (!modalOverlay.data) return;
-  const shown = modalOverlay.data.frames ? "response" : "modal";
+  const shown = modalOverlay.data.frames ? modalOverlay.data.kind : "modal";
   if (kind && kind !== shown) return;
   modalOverlay.data = null;
   modalOverlay.path = "";
@@ -10747,7 +11144,7 @@ function syncModalOverlayAfterLoad(path, solved) {
     modalOverlay.path = "";
     disposeModalOverlayObjects();
   }
-  for (const kind of ["modal", "dynamic"]) {
+  for (const kind of ["modal", "dynamic", "pushover"]) {
     const w = getLivingChildWindow(kind);
     try {
       if (w && typeof w.__stbModalModelChanged === "function") w.__stbModalModelChanged(path);
@@ -10768,15 +11165,27 @@ window.__stbModalOverlay = {
 window.__stbResponseOverlay = {
   show: showResponseOverlay,
   set: setResponseOverlayOptions,
-  clear: () => clearModalOverlay("response"),
+  setForceFrames: setResponseForceFrames,
+  // kind: "response" (default) or "pushover", whichever window put it up.
+  clear: (kind) => clearModalOverlay(kind === "pushover" ? "pushover" : "response"),
   // Where the animation is now (s), whether it runs, and the magnification.
   state: () => {
     const o = modalOverlay;
     if (!o.data || !o.data.frames) return null;
+    const spec = responseForceSpec();
     return {
       time: responseOverlayTime(performance.now()),
+      kind: o.data.kind,
+      markers: o.points && o.data.markers.length > 0 ? (o.markerCount || 0) : 0,
       playing: o.playing,
       factor: responseOverlayFactor(),
+      // Force diagram on screen: what it shows and the largest value it is scaled to.
+      force: spec && o.forceLines
+        ? {
+          component: o.force.component, perTime: spec.perTime, peak: o.forcePeak,
+          elements: o.forceItems.length, labels: o.forceLabelEntries.length,
+        }
+        : null,
     };
   },
 };
@@ -10800,6 +11209,27 @@ function openDynamicWindow() {
     return;
   }
   setStatus(path + " — response analysis opened");
+}
+
+function openPushoverWindow() {
+  const path = getCurrentModelPath();
+  if (!path) {
+    setStatus("Open a model before using Pushover…");
+    return;
+  }
+  let url;
+  try {
+    url = guiApiUrl("/static/pushover.html?path=" + encodeURIComponent(path), window);
+  } catch (ex) {
+    setStatus("Error: " + ex.message);
+    return;
+  }
+  const w = openNamedChildUrl("pushover", url, "width=780,height=820,scrollbars=yes,resizable=yes");
+  if (!w) {
+    setStatus("Popup blocked — allow popups for this site");
+    return;
+  }
+  setStatus("pushover analysis opened");
 }
 
 function openModalWindow() {
@@ -11743,6 +12173,9 @@ if (el.btnClearSelection) {
 }
 
 el.btnInput.addEventListener("click", () => openInputWindow());
+if (el.btnPushover) {
+  el.btnPushover.addEventListener("click", () => openPushoverWindow());
+}
 if (el.btnDynamic) {
   el.btnDynamic.addEventListener("click", () => openDynamicWindow());
 }

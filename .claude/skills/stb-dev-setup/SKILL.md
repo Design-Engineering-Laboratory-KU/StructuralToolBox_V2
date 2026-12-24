@@ -1,6 +1,6 @@
 ---
 name: stb-dev-setup
-description: Structural Toolbox の開発環境と実行方法。.venv の作成、stb コマンド（solve / modal / validate / report / wallcalc / loads / gui / doctor）、GUI の起動、テストの実行、ModuleNotFoundError などの環境トラブル。環境を作るとき、解析やテストを走らせるとき、stb が動かないときに使う。
+description: Structural Toolbox の開発環境と実行方法。.venv の作成、stb コマンド（solve / modal / dynamic / pushover / validate / report / wallcalc / loads / gui / doctor）、GUI の起動、テストの実行、ModuleNotFoundError などの環境トラブル。環境を作るとき、解析やテストを走らせるとき、stb が動かないときに使う。
 ---
 
 # 開発環境・実行・テスト
@@ -30,6 +30,7 @@ Windows は `py -3 -m venv .venv` と `.\.venv\Scripts\pip`。
 .venv/bin/stb solve examples/cantilever.dat -o tests/_tmp_out/c.out -q -v
 .venv/bin/stb modal data/building_4f_x4y2.dat -o tests/_tmp_out/b.eig -n 6
 .venv/bin/stb dynamic data/building_4f_x4y2.dat --wave x=data/sample_wave.acc --damping 0.05 -o tests/_tmp_out/b.dyn
+.venv/bin/stb pushover data/sample_pushover.dat -o tests/_tmp_out/p.psh
 .venv/bin/stb report data/practice_wood_single_story.project.json -o tests/_tmp_out/book.pdf -v
 .venv/bin/stb wallcalc data/sample_wall_quantity_2f.project.json -o tests/_tmp_out/wq.html -v
 .venv/bin/stb loads seismic|wind|combinations …                               # --help で確認

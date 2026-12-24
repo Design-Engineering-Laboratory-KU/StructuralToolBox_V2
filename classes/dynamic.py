@@ -25,6 +25,7 @@ from scipy.sparse.linalg import splu
 
 from modal import DIRECTION_NAMES, ModalResult, ModalSolve
 from solve import LARGE_SYSTEM_NNZ, _FORCE_SIGN_FLAT, _FORCE_SIGN_VERT
+from wood_wall import WOOD_WALL_MODEL_EQ_BRACE
 
 NEWMARK_BETA = 0.25
 NEWMARK_GAMMA = 0.5
@@ -38,6 +39,7 @@ MAX_SNAPSHOTS = 6000
 POST_CHUNK = 256
 # Modes reported in the result (and available as damping references).
 REPORT_MODES = 6
+NUM_FORCES = 14   # member forces per element: 12 end forces, My and Mz at mid-length
 # A node this far below a level still belongs to it (rounded elevations).
 LEVEL_TOLERANCE = 1.0e-2
 
@@ -88,12 +90,15 @@ class DynamicSettings:
         self.waves = []           # (direction 0..2, file, scale)
         self.out_nodes = []       # node ids with a recorded history
         self.out_elems = []       # element ids with a recorded history
+        self.out_walls = []       # rated wall (WWLL) ids with a recorded history
         self.levels = []          # elevations [m] for the level response (DLVL)
+        self.static_load_cases = {}   # {load case: factor} added to the envelopes (DSTA)
 
     def is_empty(self):
         return (self.dt is None and self.duration is None and self.snapshot_dt is None
                 and self.damping is None and not self.waves
-                and not self.out_nodes and not self.out_elems and not self.levels)
+                and not self.out_nodes and not self.out_elems and not self.out_walls
+                and not self.levels and not self.static_load_cases)
 
 
 class DynamicResult:
@@ -123,11 +128,29 @@ class DynamicResult:
         self.max_vel = None          # (nodes, 6) largest |relative velocity|
         self.max_acc = None          # (nodes, 3) largest |absolute acceleration|
         self.elem_ids = []
-        self.elem_max = None         # (elements, 12) [N, Nm], reporting signs
+        # Member forces: the 12 end forces, then My and Mz at mid-length, as
+        # in the static result (EFRC).
+        self.elem_max = None         # (elements, 14) [N, Nm], reporting signs
         self.elem_min = None
 
+        # Rated walls (WWLL): shear force, positive when the top moves from the
+        # first to the second bottom corner relative to the bottom.
+        self.wall_ids = []
+        self.wall_names = []
+        self.wall_stiffness = None   # (walls,) rated stiffness K [N/m]
+        self.wall_height = None      # (walls,) [m]
+        self.wall_max = None         # (walls,) [N]
+        self.wall_min = None
+        self.wall_hist = {}          # id -> (steps + 1,)
+
+        # Static forces of load cases x factors, to combine with the envelopes
+        # (the response itself is that of the ground motion alone).
+        self.static_load_cases = {}  # {load case: factor}
+        self.elem_static = None      # (elements, 14) [N, Nm]
+        self.wall_static = None      # (walls,) [N]
+
         self.node_hist = {}          # id -> {"disp": (steps+1, 6), "vel": (.., 6), "acc": (.., 3)}
-        self.elem_hist = {}          # id -> (steps + 1, 12)
+        self.elem_hist = {}          # id -> (steps + 1, 14)
 
         # Level response (floors): the nodes from a level up to the next one
         # belong to it. Shear is the sum of the inertia forces at and above.
@@ -139,6 +162,7 @@ class DynamicResult:
 
         self.snapshot_times = None   # (frames,)
         self.snapshot_disps = None   # (frames, nodes, 6) float32, relative
+        self.snapshot_forces = None  # (frames, elements, 14) float32, on request
 
     @property
     def num_steps(self):
@@ -155,8 +179,9 @@ class DynamicResult:
 class ElemForceRecovery:
     """Member-end forces of all frame elements from nodal displacements.
 
-    Same end forces and sign convention as the static solve, without member
-    loads (a time-history analysis applies none).
+    Same 14 values and sign convention as the static solve (the 12 end forces,
+    then My and Mz at mid-length), without member loads: a time-history
+    analysis applies none, so the moments vary linearly along a member.
     """
 
     def __init__(self, _elms, _ndof):
@@ -165,6 +190,7 @@ class ElemForceRecovery:
         self.ids = [e.id for e in _elms]
         self.dofs = np.empty((n, 2 * _ndof), dtype=np.int64)
         self.kt = np.empty((n, 12, 12), dtype=np.float64)
+        self.half = np.array([0.5 * float(e.len) for e in _elms], dtype=np.float64)
         vert = np.empty(n, dtype=bool)
         for k, e in enumerate(_elms):
             self.dofs[k, 0:_ndof] = _ndof * e.n0.cid + np.arange(_ndof)
@@ -174,11 +200,106 @@ class ElemForceRecovery:
         self.signs = np.where(vert[:, None], _FORCE_SIGN_VERT, _FORCE_SIGN_FLAT)
 
     def forces(self, _u_full):
-        """(elements, 12, k) end forces for displacements (full DOF, k)."""
+        """(elements, 14, k) member forces for displacements (full DOF, k)."""
+        f = np.zeros((self.n, NUM_FORCES, _u_full.shape[1]), dtype=np.float64)
         if self.n == 0:
-            return np.zeros((0, 12, _u_full.shape[1]), dtype=np.float64)
+            return f
         ue = _u_full[self.dofs, :]                       # (n, 12, k)
-        return np.matmul(self.kt, ue) * self.signs[:, :, None]
+        f[:, :12, :] = np.matmul(self.kt, ue) * self.signs[:, :, None]
+        half = self.half[:, None]
+        f[:, 12, :] = f[:, 4, :] + f[:, 2, :] * half
+        f[:, 13, :] = f[:, 5, :] - f[:, 1, :] * half
+        return f
+
+
+class WallShearRecovery:
+    """Shear force of the rated walls (WWLL), whichever way they are modelled.
+
+    Positive when the top of the wall moves from the first to the second
+    bottom corner relative to the bottom.
+      shear panel:      K x (shear deformation of the four corners)
+      wall element:     in-plane shear of the wall column
+      equivalent brace: sum of the horizontal components of the brace forces
+    """
+
+    def __init__(self, _mdl, _elem_ids, _ndof):
+        walls = list(getattr(_mdl, "wwalls", None) or [])
+        self.n = len(walls)
+        self.ids = [w.id for w in walls]
+        self.names = [str(getattr(w, "name", "")) for w in walls]
+        self.stiffness = np.array([float(w.k_n_per_m) for w in walls], dtype=np.float64)
+        self.height = np.array([float(w.height or 0.0) for w in walls], dtype=np.float64)
+
+        wall_index = {w.id: i for i, w in enumerate(walls)}
+        elem_index = {eid: k for k, eid in enumerate(_elem_ids)}
+        elems = {e.id: e for e in _mdl.elms}
+        nodes = {n.id: n for n in _mdl.nds}
+
+        p_wall, p_dofs, p_coef = [], [], []
+        for panel in getattr(_mdl, "wshears", None) or []:
+            if panel.wall_id not in wall_index:
+                continue
+            p_wall.append(wall_index[panel.wall_id])
+            p_dofs.append([_ndof * n.cid + d for n in panel.nodes() for d in range(3)])
+            p_coef.append([panel.k * v for v in panel.stiffness_weights()])
+
+        f_wall, f_elem, f_comp, f_coef = [], [], [], []
+        for we in getattr(_mdl, "wwelems", None) or []:
+            if we.wall_id not in wall_index or we.column.id not in elem_index:
+                continue
+            col = we.column
+            axis = col.pln.vz.v if we.in_plane_axis == "z" else col.pln.vy.v
+            f_wall.append(wall_index[we.wall_id])
+            f_elem.append(elem_index[col.id])
+            f_comp.append(2 if we.in_plane_axis == "z" else 1)
+            f_coef.append(1.0 if sum(axis[i] * we.edge[i] for i in range(3)) >= 0.0 else -1.0)
+
+        for w in walls:
+            if getattr(w, "model_active", None) != WOOD_WALL_MODEL_EQ_BRACE:
+                continue
+            corners = [nodes.get(i) for i in (w.n1, w.n2, w.n3, w.n4)]
+            if any(n is None for n in corners):
+                continue
+            bottom = sorted(corners, key=lambda n: n.z)[:2]
+            edge = np.array([bottom[1].x - bottom[0].x, bottom[1].y - bottom[0].y, 0.0])
+            length = float(np.linalg.norm(edge))
+            if length <= 0.0:
+                continue
+            edge /= length
+            for eid in getattr(w, "generated_elem_ids", None) or []:
+                e = elems.get(eid)
+                if e is None or eid not in elem_index:
+                    continue
+                low, high = sorted((e.n0, e.n1), key=lambda n: n.z)
+                vec = np.array([high.x - low.x, high.y - low.y, high.z - low.z])
+                diagonal = float(np.linalg.norm(vec))
+                if diagonal <= 0.0:
+                    continue
+                # Tension (N > 0) in a brace that rises along the edge resists
+                # the top moving that way.
+                f_wall.append(wall_index[w.id])
+                f_elem.append(elem_index[eid])
+                f_comp.append(0)
+                f_coef.append(float(vec @ edge) / diagonal)
+
+        self.p_wall = np.asarray(p_wall, dtype=np.int64)
+        self.p_dofs = np.asarray(p_dofs, dtype=np.int64).reshape(len(p_wall), 12)
+        self.p_coef = np.asarray(p_coef, dtype=np.float64).reshape(len(p_wall), 12)
+        self.f_wall = np.asarray(f_wall, dtype=np.int64)
+        self.f_elem = np.asarray(f_elem, dtype=np.int64)
+        self.f_comp = np.asarray(f_comp, dtype=np.int64)
+        self.f_coef = np.asarray(f_coef, dtype=np.float64)
+
+    def shear(self, _u_full, _forces):
+        """(walls, k) shear for displacements (full DOF, k) and member forces (elements, 14, k)."""
+        q = np.zeros((self.n, _u_full.shape[1]), dtype=np.float64)
+        if len(self.p_wall):
+            np.add.at(q, self.p_wall,
+                      np.einsum("pj,pjk->pk", self.p_coef, _u_full[self.p_dofs, :]))
+        if len(self.f_wall):
+            np.add.at(q, self.f_wall,
+                      self.f_coef[:, None] * _forces[self.f_elem, self.f_comp, :])
+        return q
 
 
 class DynamicSolve(ModalSolve):
@@ -190,7 +311,8 @@ class DynamicSolve(ModalSolve):
 
     def __init__(self, _mdl, _waves, _dt=None, _duration=None, _damping=None,
                  _mass_load_cases=None, _vertical=False,
-                 _out_nodes=(), _out_elems=(), _snapshot_dt=None, _levels=()):
+                 _out_nodes=(), _out_elems=(), _snapshot_dt=None, _levels=(),
+                 _out_walls=(), _static_load_cases=None, _snapshot_forces=False):
 
         self.waves = {int(d): w for d, w in dict(_waves or {}).items()}
         if not self.waves:
@@ -203,6 +325,11 @@ class DynamicSolve(ModalSolve):
         self.damping = _damping if _damping is not None else DampingSpec()
         self.out_nodes = list(dict.fromkeys(int(i) for i in _out_nodes))
         self.out_elems = list(dict.fromkeys(int(i) for i in _out_elems))
+        self.out_walls = list(dict.fromkeys(int(i) for i in _out_walls))
+        self.static_load_cases = {
+            int(lc): float(f) for lc, f in dict(_static_load_cases or {}).items()}
+        # True, or the largest size in bytes worth keeping (left out above it).
+        self.snapshot_forces = _snapshot_forces
         self.snapshot_dt = _snapshot_dt
         self.levels = sorted(set(float(z) for z in (_levels or ())))
         self.dyn = None
@@ -513,15 +640,23 @@ class _PostProcessor:
         self.recovery = ElemForceRecovery(mdl.elms, solver.ndof)
         res.elem_ids = list(self.recovery.ids)
         ne = self.recovery.n
-        res.elem_max = np.full((ne, 12), -np.inf)
-        res.elem_min = np.full((ne, 12), np.inf)
+        res.elem_max = np.full((ne, NUM_FORCES), -np.inf)
+        res.elem_min = np.full((ne, NUM_FORCES), np.inf)
+
+        self.walls = WallShearRecovery(mdl, self.recovery.ids, solver.ndof)
+        res.wall_ids = list(self.walls.ids)
+        res.wall_names = list(self.walls.names)
+        res.wall_stiffness = self.walls.stiffness.copy()
+        res.wall_height = self.walls.height.copy()
+        res.wall_max = np.full(self.walls.n, -np.inf)
+        res.wall_min = np.full(self.walls.n, np.inf)
 
         node_cid = {n.id: n.cid for n in mdl.nds}
         missing = [i for i in solver.out_nodes if i not in node_cid]
         if missing:
             raise ValueError("Output node(s) not found: {0}".format(missing))
         out_nodes = list(solver.out_nodes)
-        if not out_nodes and not solver.out_elems:
+        if not out_nodes and not solver.out_elems and not solver.out_walls:
             # Nothing asked for: record the top of the structure.
             top = max(mdl.nds, key=lambda n: (n.z, -n.id))
             out_nodes = [top.id]
@@ -538,7 +673,14 @@ class _PostProcessor:
             raise ValueError("Output element(s) not found: {0}".format(missing))
         self.hist_elems = [(i, elem_index[i]) for i in solver.out_elems]
         for i, _ in self.hist_elems:
-            res.elem_hist[i] = np.zeros((steps + 1, 12))
+            res.elem_hist[i] = np.zeros((steps + 1, NUM_FORCES))
+        wall_index = {wid: k for k, wid in enumerate(self.walls.ids)}
+        missing = [i for i in solver.out_walls if i not in wall_index]
+        if missing:
+            raise ValueError("Output wall(s) not found: {0}".format(missing))
+        self.hist_walls = [(i, wall_index[i]) for i in solver.out_walls]
+        for i, _ in self.hist_walls:
+            res.wall_hist[i] = np.zeros(steps + 1)
 
         self.level_of = None
         if solver.levels:
@@ -554,6 +696,13 @@ class _PostProcessor:
         frames = steps // every + 1
         res.snapshot_times = times[::every][:frames].copy()
         res.snapshot_disps = np.zeros((frames, nn, 6), dtype=np.float32)
+        if solver.snapshot_forces:
+            limit = None if solver.snapshot_forces is True else int(solver.snapshot_forces)
+            if limit is None or frames * ne * NUM_FORCES * 4 <= limit:
+                res.snapshot_forces = np.zeros((frames, ne, NUM_FORCES), dtype=np.float32)
+
+        self.static_load_cases = dict(solver.static_load_cases)
+        self.mdl = mdl
 
     def _setup_levels(self, solver, res, steps):
         mdl = solver.mdl
@@ -616,9 +765,34 @@ class _PostProcessor:
     def finish(self):
         self.flush()
         res = self.res
-        if res.elem_max.size:
-            res.elem_max[~np.isfinite(res.elem_max)] = 0.0
-            res.elem_min[~np.isfinite(res.elem_min)] = 0.0
+        for arr in (res.elem_max, res.elem_min, res.wall_max, res.wall_min):
+            if arr.size:
+                arr[~np.isfinite(arr)] = 0.0
+        if self.static_load_cases:
+            self._static_part()
+
+    def _static_part(self):
+        """Static member forces and wall shears of the load cases to combine."""
+        res = self.res
+        mdl = self.mdl
+        lcs = list(mdl.lcs or [])
+        forces = np.zeros((self.recovery.n, NUM_FORCES))
+        u = np.zeros((self.n_full, 1))
+        for lc, factor in sorted(self.static_load_cases.items()):
+            if lc not in lcs:
+                raise ValueError("Static load case {0} is not in the model".format(lc))
+            c = lcs.index(lc)
+            for k, e in enumerate(mdl.elms):
+                if e.forces is None:
+                    raise ValueError("Static results are missing: solve the model first")
+                forces[k] += factor * np.asarray(e.forces, dtype=np.float64)[:, c]
+            for n in mdl.nds:
+                at = self.ndof * n.cid
+                u[at:at + self.ndof, 0] += factor * np.asarray(
+                    n.disps, dtype=np.float64)[:, c].ravel()
+        res.static_load_cases = dict(self.static_load_cases)
+        res.elem_static = forces
+        res.wall_static = self.walls.shear(u, forces[:, :, None])[:, 0]
 
     def _full(self, x):
         if self.T is not None:
@@ -661,12 +835,20 @@ class _PostProcessor:
             h["acc"][ks] = Aabs[cid].T
         for eid, idx in self.hist_elems:
             res.elem_hist[eid][ks] = F[idx].T
+        if self.walls.n:
+            Q = self.walls.shear(U, F)
+            np.maximum(res.wall_max, np.max(Q, axis=1), out=res.wall_max)
+            np.minimum(res.wall_min, np.min(Q, axis=1), out=res.wall_min)
+            for wid, idx in self.hist_walls:
+                res.wall_hist[wid][ks] = Q[idx]
 
         sel = np.nonzero(ks % self.snap_every == 0)[0]
         if len(sel):
             frames = ks[sel] // self.snap_every
             ok = frames < res.snapshot_disps.shape[0]
             res.snapshot_disps[frames[ok]] = np.transpose(Un[:, :, sel[ok]], (2, 0, 1))
+            if res.snapshot_forces is not None:
+                res.snapshot_forces[frames[ok]] = np.transpose(F[:, :, sel[ok]], (2, 0, 1))
 
         self.buf_k = []
 
@@ -718,6 +900,11 @@ def FormatDynamicResults(_mdl, _histories=True):
     lns += "# DAMPING: {0} (C = {1:.6g} M + {2:.6g} K)\n".format(
         damping, res.damping_alpha_m, res.damping_alpha_k)
     lns += "# ENERGY BALANCE ERROR: {0:.3e}\n".format(res.energy_error)
+    static = ""
+    if res.static_load_cases:
+        static = " + ".join(
+            "LC {0} x {1:g}".format(lc, f) for lc, f in sorted(res.static_load_cases.items()))
+        lns += "# STATIC LOAD CASES COMBINED: " + static + "\n"
     for w in res.warnings:
         lns += "# WARNING: " + w + "\n"
     lns += "\n"
@@ -781,16 +968,72 @@ def FormatDynamicResults(_mdl, _histories=True):
         lns += ", ".join(props) + "\n"
     lns += "\n"
 
+    force_names = "         Ni,        Qyi,        Qzi,        Mxi,        Myi,        Mzi,         Nj,        Qyj,        Qzj,        Mxj,        Myj,        Mzj,        Myc,        Mzc"
+    force_units = "       (kN),       (kN),       (kN),      (kNm),      (kNm),      (kNm),       (kN),       (kN),       (kN),      (kNm),      (kNm),      (kNm),      (kNm),      (kNm)"
+    elem_order = np.argsort(np.asarray(res.elem_ids))
+
+    def force_rows(blocks):
+        out = ""
+        for k in elem_order:
+            for tag, arr in blocks:
+                props = [tag, "{0:>6}".format(res.elem_ids[k])]
+                props.extend("{0:>10.4f}".format(v * 1e-3) for v in arr[k])
+                out += ", ".join(props) + "\n"
+        return out + "\n"
+
     lns += "# --- ELEMENT FORCE ENVELOPE (EMAX, EMIN) ---\n"
-    lns += "#   Member-end forces, same signs as the static result (EFRC)\n"
-    lns += "#   ELEM,         Ni,        Qyi,        Qzi,        Mxi,        Myi,        Mzi,         Nj,        Qyj,        Qzj,        Mxj,        Myj,        Mzj\n"
-    lns += "#               (kN),       (kN),       (kN),      (kNm),      (kNm),      (kNm),       (kN),       (kN),       (kN),      (kNm),      (kNm),      (kNm)\n"
-    for k in np.argsort(np.asarray(res.elem_ids)):
-        for tag, arr in (("EMAX", res.elem_max), ("EMIN", res.elem_min)):
-            props = [tag, "{0:>6}".format(res.elem_ids[k])]
-            props.extend("{0:>10.4f}".format(v * 1e-3) for v in arr[k])
-            lns += ", ".join(props) + "\n"
-    lns += "\n"
+    lns += "#   Forces of the ground motion alone. Member-end forces and the moments at\n"
+    lns += "#   mid-length (Myc, Mzc), same signs as the static result (EFRC).\n"
+    lns += "#   Each value is the largest (smallest) over time, not at one common time\n"
+    lns += "#   ELEM," + force_names + "\n"
+    lns += "#        " + force_units + "\n"
+    lns += force_rows((("EMAX", res.elem_max), ("EMIN", res.elem_min)))
+
+    if res.elem_static is not None:
+        lns += "# --- ELEMENT FORCE WITH STATIC LOADS (ESTA, ECMX, ECMN) ---\n"
+        lns += "#   ESTA: static forces of " + static + "\n"
+        lns += "#   ECMX = ESTA + EMAX,  ECMN = ESTA + EMIN\n"
+        lns += "#   ELEM," + force_names + "\n"
+        lns += "#        " + force_units + "\n"
+        lns += force_rows((("ESTA", res.elem_static),
+                           ("ECMX", res.elem_static + res.elem_max),
+                           ("ECMN", res.elem_static + res.elem_min)))
+
+    if res.wall_ids:
+        wall_order = np.argsort(np.asarray(res.wall_ids))
+        lns += "# --- WALL SHEAR ENVELOPE (WMAX) ---\n"
+        lns += "#   Shear of the rated walls (WWLL) under the ground motion alone; positive when\n"
+        lns += "#   the top moves from the first to the second bottom corner\n"
+        lns += "#   R: largest |Q| / (K H), the shear angle that the rated stiffness K gives\n"
+        lns += "#   WALL,         QMAX,         QMIN,            R,     1/R\n"
+        lns += "#                 (kN),         (kN),        (rad)\n"
+        for k in wall_order:
+            q = max(abs(float(res.wall_max[k])), abs(float(res.wall_min[k])))
+            kh = float(res.wall_stiffness[k]) * float(res.wall_height[k])
+            angle = q / kh if kh > 0.0 else 0.0
+            lns += ", ".join([
+                "WMAX", "{0:>6}".format(res.wall_ids[k]),
+                "{0:>12.4f}".format(res.wall_max[k] * 1e-3),
+                "{0:>12.4f}".format(res.wall_min[k] * 1e-3),
+                "{0:>12.5e}".format(angle),
+                "{0:>7.0f}".format(1.0 / angle) if angle > 1.0e-12 else "{0:>7}".format("-"),
+            ]) + "\n"
+        lns += "\n"
+        if res.wall_static is not None:
+            lns += "# --- WALL SHEAR WITH STATIC LOADS (WCMB) ---\n"
+            lns += "#   QSTA: static shear of " + static + "\n"
+            lns += "#   QCMAX = QSTA + QMAX,  QCMIN = QSTA + QMIN\n"
+            lns += "#   WALL,         QSTA,        QCMAX,        QCMIN\n"
+            lns += "#                 (kN),         (kN),         (kN)\n"
+            for k in wall_order:
+                s = float(res.wall_static[k])
+                lns += ", ".join([
+                    "WCMB", "{0:>6}".format(res.wall_ids[k]),
+                    "{0:>12.4f}".format(s * 1e-3),
+                    "{0:>12.4f}".format((s + res.wall_max[k]) * 1e-3),
+                    "{0:>12.4f}".format((s + res.wall_min[k]) * 1e-3),
+                ]) + "\n"
+            lns += "\n"
 
     if not _histories:
         return lns
@@ -821,14 +1064,27 @@ def FormatDynamicResults(_mdl, _histories=True):
 
     if res.elem_hist:
         lns += "# --- ELEMENT FORCE HISTORY (THEL) ---\n"
-        lns += "#   ELEM,       TIME,         Ni,        Qyi,        Qzi,        Mxi,        Myi,        Mzi,         Nj,        Qyj,        Qzj,        Mxj,        Myj,        Mzj\n"
-        lns += "#                (s),       (kN),       (kN),       (kN),      (kNm),      (kNm),      (kNm),       (kN),       (kN),       (kN),      (kNm),      (kNm),      (kNm)\n"
+        lns += "#   Forces of the ground motion alone (add ESTA for the static loads)\n"
+        lns += "#   ELEM,       TIME," + force_names + "\n"
+        lns += "#                (s)," + force_units + "\n"
         for eid in sorted(res.elem_hist):
             h = res.elem_hist[eid]
             for k in range(len(res.times)):
                 props = ["THEL", "{0:>6}".format(eid), "{0:>10.4f}".format(res.times[k])]
                 props.extend("{0:>10.4f}".format(v * 1e-3) for v in h[k])
                 lns += ", ".join(props) + "\n"
+            lns += "\n"
+
+    if res.wall_hist:
+        lns += "# --- WALL SHEAR HISTORY (THWL) ---\n"
+        lns += "#   Shear of the ground motion alone\n"
+        lns += "#   WALL,       TIME,            Q\n"
+        lns += "#                (s),         (kN)\n"
+        for wid in sorted(res.wall_hist):
+            h = res.wall_hist[wid]
+            for k in range(len(res.times)):
+                lns += "THWL, {0:>6}, {1:>10.4f}, {2:>12.5e}\n".format(
+                    wid, res.times[k], h[k] * 1e-3)
             lns += "\n"
 
     lns += "# --- ENERGY HISTORY (THEN) ---\n"

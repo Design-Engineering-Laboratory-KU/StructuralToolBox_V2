@@ -21,6 +21,12 @@ const el = {
   dt: $("dyDt"),
   duration: $("dyDuration"),
   node: $("dyNode"),
+  staticLc: $("dyStatic"),
+  force: $("dyForce"),
+  forceMode: $("dyForceMode"),
+  forceSize: $("dyForceSize"),
+  forceValues: $("dyForceValues"),
+  forceNote: $("dyForceNote"),
   btnPlay: $("btnDyPlay"),
   time: $("dyTime"),
   timeLabel: $("dyTimeLabel"),
@@ -39,6 +45,9 @@ const el = {
 let view = null;        // last /api/dynamic response
 let seriesList = [];    // [{ label, unit, values }]
 let cursorTime = 0;
+// Forces of every frame, per component, as fetched for the diagram over time.
+const forceFrames = new Map();
+let forceRequest = 0;
 
 function guiApiOrigin() {
   if (window.__stbGuiOrigin && window.__stbGuiOrigin !== "null") return window.__stbGuiOrigin;
@@ -122,6 +131,21 @@ function decodeFrames(b64) {
   return new Float32Array(bytes.buffer);
 }
 
+function staticLabel() {
+  const cases = (view && view.forces.static_load_cases) || [];
+  return cases.map((c) => "LC " + c.load_case + (c.factor === 1 ? "" : " x " + c.factor)).join(" + ");
+}
+
+function forceOptions() {
+  const size = Number(el.forceSize.value);
+  return {
+    component: el.force.value,
+    mode: el.forceMode.value,
+    size: Number.isFinite(size) && size > 0 ? size : 1,
+    values: el.forceValues.checked,
+  };
+}
+
 function showInMain() {
   const frames = decodeFrames(view.frames_b64);
   callMain((overlay) => overlay.show(modelPath, {
@@ -131,12 +155,58 @@ function showInMain() {
     frames: frames,
     maxDisp: view.max_disp_m,
     label: view.waves.map((w) => w.dir + ": " + w.name).join(", "),
-  }, { factor: typedFactor(), speed: Number(el.speed.value) }));
+    forceEnv: decodeFrames(view.forces.envelope_b64),
+    forceStat: view.forces.static_b64 ? decodeFrames(view.forces.static_b64) : null,
+    forceStatLabel: staticLabel(),
+  }, { factor: typedFactor(), speed: Number(el.speed.value), force: forceOptions() }));
+  applyForce();
   // Nothing typed: show the magnification the main window chose.
   if (!typedFactor()) {
     const state = callMain((overlay) => overlay.state());
     if (state) el.factor.value = String(Number(state.factor.toPrecision(3)));
   }
+}
+
+// Sends the force diagram settings to the main window. The diagram over time
+// needs the forces of every frame for the component: fetched once, then kept.
+async function applyForce() {
+  if (!view) return;
+  const opts = forceOptions();
+  const request = ++forceRequest;
+  let note = "";
+  if (opts.component && opts.mode === "time") {
+    if (!view.forces.frames) {
+      note = "モデルが大きいため、時刻ごとの値は保持していません。包絡を表示します。";
+      opts.mode = "envelope";
+    } else if (!forceFrames.has(opts.component)) {
+      el.forceNote.textContent = "読み込み中…";
+      try {
+        const res = await fetch(guiApiUrl("/api/dynamic/forces?key=" + encodeURIComponent(view.key) +
+          "&component=" + encodeURIComponent(opts.component)));
+        if (!res.ok) throw new Error("結果が残っていません。もう一度「解析」を押してください。");
+        forceFrames.set(opts.component, new Float32Array(await res.arrayBuffer()));
+      } catch (ex) {
+        if (request !== forceRequest) return;
+        el.forceNote.textContent = "エラー: " + ex.message;
+        return;
+      }
+      if (request !== forceRequest || !view) return;
+    }
+  }
+  if (opts.component && opts.mode === "time") {
+    callMain((overlay) => overlay.setForceFrames(opts.component, forceFrames.get(opts.component)));
+  }
+  callMain((overlay) => overlay.set({ force: opts }));
+  if (!note && opts.component) {
+    const state = callMain((overlay) => overlay.state());
+    const unit = opts.component[0] === "M" ? "kNm" : "kN";
+    const what = staticLabel() ? staticLabel() + " ＋ 地震動" : "地震動による分のみ";
+    note = state && state.force
+      ? what + "、最大 " + fmt(state.force.peak, 1) + " " + unit
+      : "この成分の部材力はありません。";
+  }
+  el.forceNote.textContent = note;
+  el.forceValues.disabled = !opts.component || opts.mode === "time";
 }
 
 // Magnification typed in the box; 0 when it is empty or not a positive number.
@@ -353,6 +423,25 @@ function renderTable() {
       fmt(m.damping, 4) + "</td></tr>";
   });
   html += "</tbody></table>";
+  if (view.walls.length > 0) {
+    // Shear of the rated walls: ground motion alone, and with the static loads.
+    const withStatic = view.walls[0].static_kn != null;
+    html += '<p class="modal-summary" style="margin-top:10px">耐力壁（WWLL）のせん断力' +
+      "（地震動による分。変形角は |Q| ÷ (壁の剛性 × 高さ)）</p>" +
+      '<table class="modal-table"><thead><tr><th>壁</th><th>名前</th><th>最大 (kN)</th><th>最小 (kN)</th>' +
+      "<th>変形角</th>" + (withStatic ? "<th>長期 (kN)</th><th>長期＋最大</th><th>長期＋最小</th>" : "") +
+      "</tr></thead><tbody>";
+    view.walls.forEach((w) => {
+      html += "<tr><td>" + w.id + "</td><td>" + escapeHtml(w.name) + "</td><td>" +
+        fmt(w.qmax_kn, 2) + "</td><td>" + fmt(w.qmin_kn, 2) + "</td><td>" +
+        (w.angle > 1e-12 ? "1/" + Math.round(1 / w.angle) : "—") + "</td>" +
+        (withStatic
+          ? "<td>" + fmt(w.static_kn, 2) + "</td><td>" + fmt(w.static_kn + w.qmax_kn, 2) +
+            "</td><td>" + fmt(w.static_kn + w.qmin_kn, 2) + "</td>"
+          : "") + "</tr>";
+    });
+    html += "</tbody></table>";
+  }
   el.table.innerHTML = html;
 }
 
@@ -377,6 +466,7 @@ async function loadDefaults() {
     el.dt.value = d.dt == null ? "" : String(d.dt);
     el.duration.value = d.duration == null ? "" : String(d.duration);
     el.node.value = d.node == null ? "" : String(d.node);
+    el.staticLc.value = d.static_lc || "";
     el.dampType.value = String(d.damping.type);
     el.h1.value = String(d.damping.h1);
     el.h2.value = String(d.damping.h2);
@@ -403,6 +493,10 @@ function resetResult() {
   el.btnSave.disabled = true;
   el.btnPlay.disabled = true;
   el.time.disabled = true;
+  forceFrames.clear();
+  forceRequest++;
+  el.forceNote.textContent = "";
+  for (const item of [el.force, el.forceMode, el.forceSize, el.forceValues]) item.disabled = true;
   drawChart();
   clearMain();
 }
@@ -428,6 +522,9 @@ async function run() {
   if (el.dt.value) q.set("dt", el.dt.value);
   if (el.duration.value) q.set("duration", el.duration.value);
   if (el.node.value) q.set("node", el.node.value);
+  q.set("static_lc", el.staticLc.value.trim());
+  forceFrames.clear();
+  forceRequest++;
   try {
     view = await fetchJson(guiApiUrl("/api/dynamic?" + q.toString()));
   } catch (ex) {
@@ -440,6 +537,7 @@ async function run() {
   el.btnSave.disabled = false;
   el.btnPlay.disabled = false;
   el.time.disabled = false;
+  for (const item of [el.force, el.forceMode, el.forceSize]) item.disabled = false;
   el.time.max = String(view.duration);
   el.time.step = String(view.dt);
   el.path.textContent = view.path;
@@ -493,6 +591,9 @@ el.factor.addEventListener("change", () => {
     if (state) el.factor.value = String(Number(state.factor.toPrecision(3)));
   }
 });
+for (const item of [el.force, el.forceMode, el.forceSize, el.forceValues]) {
+  item.addEventListener("change", applyForce);
+}
 el.series.addEventListener("change", drawChart);
 window.addEventListener("resize", drawChart);
 // Closing this window takes the response off the main view.

@@ -159,7 +159,8 @@ def modal_model(mdl, num_modes=6, mass_load_cases="auto", vertical=False):
 def dynamic_model(mdl, waves=None, dt=None, duration=None, damping=None,
                   mass_load_cases="auto", vertical=False,
                   out_nodes=None, out_elems=None, snapshot_dt=None, base_dir=None,
-                  levels=None):
+                  levels=None, static_load_cases=None, out_walls=None,
+                  snapshot_forces=False):
     """Run the time-history analysis on the model; the result is ``mdl.dynamic``.
 
     Arguments left as None are taken from the model's DYNA, DAMP, WAVE and
@@ -174,6 +175,16 @@ def dynamic_model(mdl, waves=None, dt=None, duration=None, damping=None,
     levels: floor elevations [m] for the level response (storey shear, drift).
         None takes the DLVL record, else the storeys of the project file next
         to the model, if there is one.
+    static_load_cases: {load case: factor} whose static member forces and wall
+        shears are reported next to the envelopes and added to them (ESTA,
+        ECMX, ECMN, WCMB). "mass" takes the load cases that define the mass,
+        {} or "none" none, None the DSTA records. The response itself is always
+        that of the ground motion alone. The model is solved statically first
+        if it has not been.
+    out_walls: rated wall (WWLL) ids whose shear history is recorded.
+    snapshot_forces: also keep the member forces of every snapshot
+        (``snapshot_forces``), for drawing force diagrams over time. A number
+        is the largest size in bytes to keep; above it they are left out.
     """
 
     import os
@@ -225,6 +236,8 @@ def dynamic_model(mdl, waves=None, dt=None, duration=None, damping=None,
             out_nodes = settings.out_nodes if settings is not None else []
         if out_elems is None:
             out_elems = settings.out_elems if settings is not None else []
+        if out_walls is None:
+            out_walls = settings.out_walls if settings is not None else []
 
         if levels is None:
             levels = settings.levels if settings is not None and settings.levels else None
@@ -238,15 +251,122 @@ def dynamic_model(mdl, waves=None, dt=None, duration=None, damping=None,
             if not mass_load_cases and getattr(mdl, "nmass", None):
                 notes = []
 
+        if static_load_cases is None:
+            static_load_cases = dict(settings.static_load_cases) if settings is not None else {}
+        if isinstance(static_load_cases, str):
+            key = static_load_cases.strip().lower()
+            if key == "mass":
+                static_load_cases = dict(mass_load_cases or {})
+            elif key in ("none", ""):
+                static_load_cases = {}
+            else:
+                raise ValueError("static_load_cases must be 'mass', 'none', a dict or None")
+        if static_load_cases and any(e.forces is None for e in mdl.elms):
+            # The static forces to combine come from the ordinary static solve.
+            Solve(mdl)
+
         DynamicSolve(
             mdl, resolved, dt, duration, damping, mass_load_cases, vertical,
             out_nodes, out_elems, snapshot_dt, levels,
+            out_walls, static_load_cases, snapshot_forces,
         )
     except Exception as ex:
         raise StbSolveError(str(ex))
 
     mdl.dynamic.warnings = notes + list(mdl.dynamic.warnings)
     return mdl.dynamic
+
+
+def pushover_model(mdl, static_load_cases=None, lateral_load_cases=None, control=None,
+                   target=None, steps=None, node=None, direction=None, pdelta=None,
+                   levels=None):
+    """Run the load increment (pushover) analysis; the result is ``mdl.pushover``.
+
+    Arguments left as None are taken from the model's PUSH, PSTA and PLAT
+    records.
+    static_load_cases: {load case: factor} put on first (the long-term loads).
+    lateral_load_cases: {load case: factor} multiplied by the load factor.
+    control: "load" (raise the load factor to ``target``) or "disp" (move
+        ``node`` by ``target`` metres in ``direction``); also 0 / 1.
+    steps: number of increments.
+    node, direction: the node and direction (0, 1, 2 or "x", "y", "z") whose
+        displacement is reported and, with displacement control, prescribed.
+        Default: the lowest-numbered node at the top, in the direction of the
+        lateral loads.
+    pdelta: include the P-Delta effect of the axial forces under the initial
+        loads.
+    levels: floor elevations [m] for the level table; None takes the DLVL
+        record, else the storeys of the project file next to the model.
+    The nonlinear springs are those of the SKEL, NLEJ, NLAX and NLWW records.
+    The model is solved statically first if it has not been.
+    """
+
+    from classes.pushover import (
+        PushoverSolve, CONTROL_LOAD, CONTROL_DISP, DEFAULT_STEPS,
+    )
+
+    settings = getattr(mdl, "push", None)
+    try:
+        if static_load_cases is None:
+            static_load_cases = dict(settings.static_load_cases) if settings is not None else {}
+        if lateral_load_cases is None:
+            lateral_load_cases = dict(settings.lateral_load_cases) if settings is not None else {}
+        if control is None:
+            control = settings.control if settings is not None and settings.control is not None \
+                else CONTROL_LOAD
+        if isinstance(control, str):
+            key = control.strip().lower()
+            if key in ("load", "0"):
+                control = CONTROL_LOAD
+            elif key in ("disp", "displacement", "1"):
+                control = CONTROL_DISP
+            else:
+                raise ValueError("control must be 'load' or 'disp'")
+        if target is None and settings is not None and settings.control == control:
+            target = settings.target
+        if steps is None:
+            steps = settings.steps if settings is not None and settings.steps else DEFAULT_STEPS
+        if node is None and settings is not None:
+            node = settings.node
+        if direction is None and settings is not None:
+            direction = settings.direction
+        if isinstance(direction, str):
+            key = direction.strip().lower()
+            if key not in ("x", "y", "z"):
+                raise ValueError("direction must be x, y or z")
+            direction = "xyz".index(key)
+        if pdelta is None:
+            pdelta = bool(settings.pdelta) if settings is not None and settings.pdelta is not None \
+                else False
+
+        if levels is None:
+            dyna = getattr(mdl, "dyna", None)
+            levels = dyna.levels if dyna is not None and dyna.levels else None
+        if levels is None:
+            levels = _project_story_levels(mdl)
+
+        if any(e.forces is None for e in mdl.elms):
+            Solve(mdl)
+
+        PushoverSolve(
+            mdl, static_load_cases, lateral_load_cases, control, target, steps,
+            node, direction, pdelta, levels,
+        )
+    except Exception as ex:
+        raise StbSolveError(str(ex))
+
+    return mdl.pushover
+
+
+def format_pushover_results(mdl, step=None):
+    """Format the pushover result as text (the .psh file)."""
+
+    from classes.pushover import FormatPushoverResults
+
+    try:
+        return FormatPushoverResults(mdl, step)
+    except ValueError as ex:
+        raise StbSolveError(str(ex))
 
 
 def format_dynamic_results(mdl, histories=True):

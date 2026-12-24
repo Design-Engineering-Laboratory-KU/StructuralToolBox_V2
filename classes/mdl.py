@@ -94,6 +94,12 @@ class Mdl:
         self.modal      = None  # ModalResult, set by ModalSolve
         self.dyna       = None  # DynamicSettings (DYNA, DAMP, WAVE, DOUT records)
         self.dynamic    = None  # DynamicResult, set by DynamicSolve
+        self.skels      = {}    # {id: Skeleton} (SKEL records)
+        self.nlej       = []    # (element id, [skeleton id or None] x 4: Ryi, Rzi, Ryj, Rzj)
+        self.nlax       = []    # (element id, skeleton id)
+        self.nlww       = []    # (wall id, skeleton id)
+        self.push       = None  # PushoverSettings (PUSH, PSTA, PLAT records)
+        self.pushover   = None  # PushoverResult, set by PushoverSolve
         self.input_warnings = list(_input_warnings) if _input_warnings is not None else []
         self.dassocs    = []
         self.mpcs       = []

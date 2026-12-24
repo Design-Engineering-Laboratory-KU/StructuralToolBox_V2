@@ -316,7 +316,66 @@ SECTION_HEADERS: dict[str, list[str]] = {
         "# --- TIME HISTORY OUTPUT(DOUT) ---",
         "# DOUT, TYPE, ID, ID, ...",
         *_notes(
-            "#   TYPE: 0=NODE  1=ELEMENT;  histories are recorded for these ids",
+            "#   TYPE: 0=NODE  1=ELEMENT  2=WALL(WWLL);  histories are recorded for these ids",
+        ),
+    ],
+    "DSTA": [
+        "# --- STATIC LOAD CASES TO COMBINE(DSTA) ---",
+        "# DSTA, LC, FACTOR",
+        *_notes(
+            "#   Static forces of these load cases are added to the force envelopes",
+        ),
+    ],
+    "SKEL": [
+        "# --- SKELETON CURVE(SKEL) ---",
+        "# SKEL, ID, NAME, HYST, SIDE, F1, A2[, F2, A3, ...]",
+        *_notes(
+            "#   HYST: 0=ORIGIN-ORIENTED SLIP;  SIDE: 0=BOTH  1=POSITIVE ONLY  -1=NEGATIVE ONLY",
+            "#   F1, F2, ...: force at the break points (kN, or kNm for a rotational spring)",
+            "#   A2, A3, ...: stiffness after each break point / initial stiffness (may be negative)",
+        ),
+    ],
+    "NLEJ": [
+        "# --- NONLINEAR MEMBER-END SPRING(NLEJ) ---",
+        "# NLEJ, ELEM, Ryi, Rzi, Ryj, Rzj",
+        *_notes(
+            "#   SKEL id per member-end rotation; blank or 0 = linear",
+        ),
+    ],
+    "NLAX": [
+        "# --- NONLINEAR AXIAL SPRING(NLAX) ---",
+        "# NLAX, ELEM, SKEL",
+        *_notes(
+            "#   The member's axial force follows the skeleton (brace; SIDE 1 = tension only)",
+        ),
+    ],
+    "NLWW": [
+        "# --- NONLINEAR WALL SPRING(NLWW) ---",
+        "# NLWW, WALL, SKEL",
+        *_notes(
+            "#   The shear of the rated wall (WWLL id) follows the skeleton (kN)",
+        ),
+    ],
+    "PSTA": [
+        "# --- PUSHOVER: INITIAL LOAD CASES(PSTA) ---",
+        "# PSTA, LC, FACTOR",
+        *_notes(
+            "#   Put on first and held (long-term loads)",
+        ),
+    ],
+    "PLAT": [
+        "# --- PUSHOVER: LATERAL LOAD CASES(PLAT) ---",
+        "# PLAT, LC, FACTOR",
+        *_notes(
+            "#   Multiplied by the load factor",
+        ),
+    ],
+    "PUSH": [
+        "# --- PUSHOVER SETTINGS(PUSH) ---",
+        "# PUSH, CTRL, TARGET, STEPS, NODE, DIR, PDELTA",
+        *_notes(
+            "#   CTRL: 0=LOAD (TARGET = load factor)  1=DISPLACEMENT (TARGET in mm at NODE, DIR X/Y/Z)",
+            "#   PDELTA: 1 = include the P-Delta effect of the initial loads",
         ),
     ],
     "NMAS": [
@@ -393,6 +452,14 @@ def example_line(key: str) -> str:
         "WAVE": record_line("WAVE", WAVE_FMTS, [0, "wave_x.acc", 1.0]),
         "DOUT": "DOUT,    0,      1",
         "DLVL": "DLVL,      3.0,      6.0",
+        "DSTA": "DSTA,      0,      1.0",
+        "SKEL": "SKEL,      1,     hinge,    0,    0,    100.0,     0.01",
+        "NLEJ": "NLEJ,      0,       ,      1,       ,      1",
+        "NLAX": "NLAX,      0,      1",
+        "NLWW": "NLWW,      1,      1",
+        "PSTA": "PSTA,      0,      1.0",
+        "PLAT": "PLAT,      1,      1.0",
+        "PUSH": "PUSH,    1,    100.0,     50,       ,    X,      0",
         "ELOD": record_line("ELOD", ELOD_FMTS, [0, 0, 0, 0.0, 0.0, -10.0, 0.0, 0.0, -10.0]),
         "EPLD": record_line("EPLD", EPLD_FMTS, [0, 0, 1, 0.0, 0.0, -10.0, 0.5]),
         "ALOD": record_line("ALOD", ALOD_FMTS, [0, 0.0, 0.0, -5.0, 0, 1, 2, 3]),

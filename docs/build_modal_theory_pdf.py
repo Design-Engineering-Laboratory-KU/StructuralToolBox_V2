@@ -26,6 +26,7 @@ DOCS = (
     ("modal_analysis_theory", "固有値解析 理論マニュアル"),
     ("modal_analysis_intro", "固有値解析 はじめてガイド"),
     ("dynamic_analysis_theory", "時刻歴応答解析 理論マニュアル"),
+    ("pushover_analysis_theory", "荷重増分解析 理論マニュアル"),
 )
 
 CHROME_CANDIDATES = (

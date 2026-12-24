@@ -2,6 +2,8 @@ import datetime
 
 from nd   import Nd, NMas
 from dynamic import DampingSpec, DynamicSettings
+from nlspring import Skeleton
+from pushover import PushoverSettings, CONTROL_LOAD, CONTROL_DISP
 from elm  import Elm1D
 from ejnt import EJnt
 from mat  import Mat
@@ -98,8 +100,63 @@ def _wave_direction(value):
     return direction
 
 
+def _nonlinear_lines(_mdl):
+    """Input echo of the SKEL, NLEJ, NLAX, NLWW, PUSH, PSTA and PLAT records."""
+
+    lns = ""
+    skels = getattr(_mdl, "skels", None) or {}
+    if skels:
+        lns += "# --- SKELETON CURVE(SKEL) ---\n"
+        lns += "# SKEL,     ID,       NAME, HYST, SIDE,       F1,       A2,       F2,       A3, ...\n"
+        for sid in sorted(skels):
+            sk = skels[sid]
+            vals = []
+            for i, f in enumerate(sk.forces):
+                vals.append("{0:>8g}".format(f * 1.0e-3))
+                vals.append("{0:>8g}".format(sk.ratios[i]))
+            lns += ", ".join(["SKEL", "{0:>6}".format(sk.id), "{0:>10}".format(sk.name),
+                              "{0:>4}".format(sk.hyst), "{0:>4}".format(sk.side)] + vals) + "\n"
+        lns += "\n"
+    nlej = getattr(_mdl, "nlej", None) or []
+    if nlej:
+        lns += "# --- NONLINEAR MEMBER-END SPRING(NLEJ) ---\n"
+        lns += "# NLEJ,   ELEM,    Ryi,    Rzi,    Ryj,    Rzj   (SKEL ids)\n"
+        for eid, sids in nlej:
+            lns += ", ".join(["NLEJ", "{0:>6}".format(eid)] +
+                             ["{0:>6}".format("" if s is None else s) for s in sids]) + "\n"
+        lns += "\n"
+    for name, title, items in (("NLAX", "NONLINEAR AXIAL SPRING", getattr(_mdl, "nlax", None) or []),
+                               ("NLWW", "NONLINEAR WALL SPRING", getattr(_mdl, "nlww", None) or [])):
+        if items:
+            lns += "# --- {0}({1}) ---\n".format(title, name)
+            lns += "# {0},     ID,   SKEL\n".format(name)
+            for oid, sid in items:
+                lns += "{0}, {1:>6}, {2:>6}\n".format(name, oid, sid)
+            lns += "\n"
+    push = getattr(_mdl, "push", None)
+    if push is not None and not push.is_empty():
+        if push.control is not None:
+            lns += "# --- PUSHOVER SETTINGS(PUSH) ---\n"
+            lns += "# PUSH, CTRL,   TARGET,  STEPS,   NODE,  DIR, PDELTA\n"
+            target = push.target
+            if target is not None and push.control == CONTROL_DISP:
+                target = target * 1.0e3
+            vals = [push.control, target, push.steps, push.node, push.direction,
+                    None if push.pdelta is None else int(push.pdelta)]
+            lns += ", ".join(["PUSH"] + ["{0:>6}".format("" if v is None else v) for v in vals]) + "\n\n"
+        for name, title, cases in (("PSTA", "INITIAL LOAD CASES", push.static_load_cases),
+                                   ("PLAT", "LATERAL LOAD CASES", push.lateral_load_cases)):
+            if cases:
+                lns += "# --- PUSHOVER {0}({1}) ---\n".format(title, name)
+                lns += "# {0},     LC,   FACTOR\n".format(name)
+                for lc, factor in sorted(cases.items()):
+                    lns += "{0}, {1:>6}, {2:>8}\n".format(name, lc, factor)
+                lns += "\n"
+    return lns
+
+
 def _dynamic_settings_lines(dyna):
-    """Input echo of the DYNA, DAMP, WAVE and DOUT records."""
+    """Input echo of the DYNA, DAMP, WAVE, DLVL, DSTA and DOUT records."""
 
     if dyna is None or dyna.is_empty():
         return ""
@@ -136,10 +193,16 @@ def _dynamic_settings_lines(dyna):
         lns += "# --- LEVELS FOR THE LEVEL RESPONSE(DLVL) ---\n"
         lns += "# DLVL, Z, Z, ...   (m)\n"
         lns += ", ".join(["DLVL"] + ["{0:>8}".format(z) for z in dyna.levels]) + "\n\n"
-    if dyna.out_nodes or dyna.out_elems:
+    if dyna.static_load_cases:
+        lns += "# --- STATIC LOAD CASES TO COMBINE(DSTA) ---\n"
+        lns += "# DSTA,     LC,   FACTOR\n"
+        for lc, factor in sorted(dyna.static_load_cases.items()):
+            lns += "DSTA, {0:>6}, {1:>8}\n".format(lc, factor)
+        lns += "\n"
+    if dyna.out_nodes or dyna.out_elems or dyna.out_walls:
         lns += "# --- TIME HISTORY OUTPUT(DOUT) ---\n"
-        lns += "#   TYPE: 0=NODE  1=ELEMENT\n"
-        for kind, ids in ((0, dyna.out_nodes), (1, dyna.out_elems)):
+        lns += "#   TYPE: 0=NODE  1=ELEMENT  2=WALL(WWLL)\n"
+        for kind, ids in ((0, dyna.out_nodes), (1, dyna.out_elems), (2, dyna.out_walls)):
             if ids:
                 lns += ", ".join(["DOUT", "{0:>4}".format(kind)] +
                                  ["{0:>6}".format(i) for i in ids]) + "\n"
@@ -158,6 +221,11 @@ def ReadLines(_lns):
     lds   = [] 
     nmass = []
     dyna = DynamicSettings()
+    skels = {}
+    nlej = []
+    nlax = []
+    nlww = []
+    push = PushoverSettings()
     elds  = []
     alds  = []
     glds  = []
@@ -512,10 +580,93 @@ def ReadLines(_lns):
         elif key == "DOUT":
 
             kind = int(items[1])
-            if kind not in (0, 1):
-                raise ValueError("DOUT TYPE must be 0 (node) or 1 (element)")
+            if kind not in (0, 1, 2):
+                raise ValueError("DOUT TYPE must be 0 (node), 1 (element) or 2 (wall)")
             ids = [int(v) for v in items[2:] if str(v).strip() != ""]
-            (dyna.out_nodes if kind == 0 else dyna.out_elems).extend(ids)
+            (dyna.out_nodes, dyna.out_elems, dyna.out_walls)[kind].extend(ids)
+
+        elif key == "SKEL":
+
+            sid = int(items[1])
+            if sid < 1:
+                raise ValueError("SKEL ID must be 1 or more")
+            if sid in skels:
+                raise ValueError("duplicate SKEL id: {0}".format(sid))
+            name = str(items[2]).strip() if len(items) > 2 else ""
+            hyst = _opt_float(items, 3)
+            side = _opt_float(items, 4)
+            values = [float(v) for v in items[5:] if str(v).strip() != ""]
+            # forces [kN, kNm] --> [N, Nm]; the stiffness ratios stay as they are
+            values = [v * 1.0e3 if i % 2 == 0 else v for i, v in enumerate(values)]
+            skels[sid] = Skeleton(sid, name, 0 if hyst is None else int(hyst),
+                                  0 if side is None else int(side), values)
+
+        elif key == "NLEJ":
+
+            eid = int(items[1])
+            sids = []
+            for i in range(2, 6):
+                v = _opt_float(items, i)
+                sids.append(None if v is None or int(v) == 0 else int(v))
+            if all(s is None for s in sids):
+                raise ValueError("NLEJ {0} names no skeleton curve".format(eid))
+            if any(e == eid for e, _ in nlej):
+                raise ValueError("NLEJ is given twice for element {0}".format(eid))
+            nlej.append((eid, sids))
+
+        elif key in ("NLAX", "NLWW"):
+
+            oid = int(items[1])
+            sid = int(items[2])
+            target = nlax if key == "NLAX" else nlww
+            if any(o == oid for o, _ in target):
+                raise ValueError("{0} is given twice for {1}".format(key, oid))
+            target.append((oid, sid))
+
+        elif key in ("PSTA", "PLAT"):
+
+            lc = int(items[1])
+            factor = _opt_float(items, 2)
+            cases = push.static_load_cases if key == "PSTA" else push.lateral_load_cases
+            if lc in cases:
+                raise ValueError("{0} is given twice for load case {1}".format(key, lc))
+            cases[lc] = 1.0 if factor is None else factor
+
+        elif key == "PUSH":
+
+            if push.control is not None:
+                raise ValueError("PUSH is given twice")
+            control = int(items[1])
+            if control not in (CONTROL_LOAD, CONTROL_DISP):
+                raise ValueError("PUSH CTRL must be 0 (load) or 1 (displacement)")
+            push.control = control
+            target = _opt_float(items, 2)
+            if target is not None:
+                if target == 0.0:
+                    raise ValueError("PUSH TARGET must not be zero")
+                push.target = target * 1.0e-3 if control == CONTROL_DISP else target   # [mm] --> [m]
+            steps = _opt_float(items, 3)
+            if steps is not None:
+                if int(steps) < 1:
+                    raise ValueError("PUSH STEPS must be 1 or more")
+                push.steps = int(steps)
+            node = _opt_float(items, 4)
+            push.node = None if node is None else int(node)
+            if len(items) > 5 and str(items[5]).strip() != "":
+                try:
+                    push.direction = _wave_direction(items[5])
+                except ValueError:
+                    raise ValueError("PUSH DIR must be 0 (X), 1 (Y) or 2 (Z)") from None
+            pdelta = _opt_float(items, 6)
+            push.pdelta = None if pdelta is None else bool(int(pdelta))
+
+        elif key == "DSTA":
+
+            lc = int(items[1])
+            factor = _opt_float(items, 2)
+            if lc in dyna.static_load_cases:
+                raise ValueError("DSTA is given twice for load case {0}".format(lc))
+            dyna.static_load_cases[lc] = 1.0 if factor is None else factor
 
         elif key == "ELOD":
 
@@ -697,6 +848,16 @@ def ReadLines(_lns):
         nm.FindNd(mdl.nodes_by_id)
     mdl.nmass = nmass
     mdl.dyna = None if dyna.is_empty() else dyna
+    mdl.skels = skels
+    mdl.nlej = nlej
+    mdl.nlax = nlax
+    mdl.nlww = nlww
+    mdl.push = None if push.is_empty() else push
+    for what, items in (("NLEJ", nlej), ("NLAX", nlax), ("NLWW", nlww)):
+        for oid, sids in items:
+            for sid in (sids if isinstance(sids, list) else [sids]):
+                if sid is not None and sid not in skels:
+                    raise ValueError("{0} {1}: SKEL id not found: {2}".format(what, oid, sid))
 
     return mdl
 
@@ -939,6 +1100,9 @@ def RegisterInputData(_mdl: Mdl):
 
     ## time-history settings (written only when present)
     lns += _dynamic_settings_lines(getattr(_mdl, "dyna", None))
+
+    ## nonlinear springs and pushover settings (written only when present)
+    lns += _nonlinear_lines(_mdl)
 
     ## element load
     lns += "# --- ELEMENT LOAD(ELOD) ---\n"

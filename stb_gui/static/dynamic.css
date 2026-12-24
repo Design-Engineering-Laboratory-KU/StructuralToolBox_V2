@@ -38,6 +38,19 @@
   width: 5.5em;
 }
 
+.dy-form input.dy-static {
+  width: 9em;
+}
+
+.dy-force-bar {
+  border-top: 0;
+}
+
+.dy-force-bar select,
+.dy-force-bar input[type="number"] {
+  font: inherit;
+}
+
 .dy-wave {
   display: flex;
   align-items: center;

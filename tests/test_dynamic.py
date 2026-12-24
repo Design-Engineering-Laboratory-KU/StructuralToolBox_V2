@@ -167,9 +167,12 @@ class TestSingleMass(unittest.TestCase):
         stiff = 2000.0 * float(res.modal.omegas[0]) ** 2
         static = solve_model(parse_input(_cantilever(extra=[
             "PLOD, 1, 0, 0, {0}, 0, 0, 0, 0".format(stiff * u * 1e-3)])))
-        ref = np.asarray(static.elms[0].forces)[:12, 0]
+        # All 14 values: the end forces and the moments at mid-length.
+        ref = np.asarray(static.elms[0].forces)[:, 0]
+        self.assertEqual(res.elem_hist[0].shape[1], 14)
         np.testing.assert_allclose(res.elem_hist[0][k], ref, rtol=1e-6,
                                    atol=1e-6 * np.max(np.abs(ref)))
+        self.assertGreater(abs(ref[13]), 0.1 * abs(ref[5]))
 
     def test_energy_balance(self):
         dt = 0.002
@@ -484,11 +487,13 @@ class TestRecordsAndFiles(unittest.TestCase):
 
     def test_record_errors(self):
         for bad in ("DYNA, -0.01", "DAMP, 5, 0.02", "DAMP, 1, -0.1", "WAVE, 3, a.acc",
-                    "WAVE, 0", "DOUT, 2, 1"):
+                    "WAVE, 0", "DOUT, 3, 1", "DSTA, x"):
             with self.assertRaises(StbParseError, msg=bad):
                 parse_input(_two_story_column(extra=[bad]))
         with self.assertRaises(StbParseError):
             parse_input(_two_story_column(extra=["WAVE, 0, a.acc", "WAVE, X, b.acc"]))
+        with self.assertRaises(StbParseError):
+            parse_input(_two_story_column(extra=["DSTA, 0", "DSTA, 0, 0.5"]))
 
     def test_analysis_from_records_and_result_text(self):
         dt = 0.002
@@ -578,7 +583,8 @@ class TestRecordsAndFiles(unittest.TestCase):
         import base64
 
         from stb_gui.dynamic_view import (
-            build_dynamic_view, dynamic_defaults, last_result_text,
+            build_dynamic_view, dynamic_defaults, last_result_forces, last_result_text,
+            parse_static_load_cases,
         )
 
         d = dynamic_defaults("data/UK_240416.dat")
@@ -599,6 +605,57 @@ class TestRecordsAndFiles(unittest.TestCase):
         self.assertEqual(len(data["elements"][0]), 3)
         self.assertIn("THBS", last_result_text(data["key"]))
         self.assertIsNone(last_result_text("other"))
+
+        # Member forces for the diagrams: envelope, no static part asked for.
+        ne = len(data["elements"])
+        forces = data["forces"]
+        env = np.frombuffer(base64.b64decode(forces["envelope_b64"]), dtype="<f4").reshape(ne, 14, 2)
+        self.assertTrue(np.all(env[:, :, 0] >= env[:, :, 1]))
+        self.assertIsNone(forces["static_b64"])
+        self.assertEqual(forces["static_load_cases"], [])
+        self.assertTrue(forces["frames"])
+        self.assertEqual(forces["components"]["My"], [4, 12, 10])
+        # Every frame of one component: within the envelope, and zero at the start.
+        raw = last_result_forces(data["key"], "My")
+        frames = np.frombuffer(raw, dtype="<f4").reshape(len(data["frame_times"]), ne, 2)
+        self.assertEqual(float(np.max(np.abs(frames[0]))), 0.0)
+        self.assertTrue(np.all(frames[:, :, 0] <= env[None, :, 4, 0] + 1e-3))
+        self.assertTrue(np.all(frames[:, :, 1] >= env[None, :, 10, 1] - 1e-3))
+        self.assertGreater(float(np.max(np.abs(frames))), 1.0)
+        self.assertIsNone(last_result_forces("other", "My"))
+        with self.assertRaises(ValueError):
+            last_result_forces(data["key"], "Mx")
+
+        # Rated walls of the model, without and with a static part.
+        self.assertEqual(len(data["walls"]), 16)
+        self.assertTrue(all(w["static_kn"] is None for w in data["walls"]))
+        self.assertTrue(all(w["qmax_kn"] >= w["qmin_kn"] for w in data["walls"]))
+
+        self.assertEqual(parse_static_load_cases(""), {})
+        self.assertEqual(parse_static_load_cases(" None "), {})
+        self.assertEqual(parse_static_load_cases("mass"), "mass")
+        self.assertEqual(parse_static_load_cases("0, 1:0.5"), {0: 1.0, 1: 0.5})
+        with self.assertRaises(ValueError):
+            parse_static_load_cases("dead")
+        data = build_dynamic_view(
+            "data/UK_240416_floors_1to3_rigid_diaphragm.dat",
+            [("sample_wave.acc", 1.0), ("", 1.0), ("", 1.0)], duration=1.0, h1=0.05,
+            static_lc="0")
+        forces = data["forces"]
+        self.assertEqual(forces["static_load_cases"], [{"load_case": 0, "factor": 1.0}])
+        static = np.frombuffer(base64.b64decode(forces["static_b64"]), dtype="<f4").reshape(ne, 14)
+        # The same forces as the static solve of that load case, element by element.
+        from stb_gui.model_session import get_parsed_model
+        from stb_gui.model_json import resolve_model_path
+        import copy
+        solved = solve_model(copy.deepcopy(get_parsed_model(resolve_model_path(
+            "data/UK_240416_floors_1to3_rigid_diaphragm.dat"))))
+        by_id = {e.id: e for e in solved.elms}
+        for k in (0, ne // 2, ne - 1):
+            ref = np.asarray(by_id[data["elements"][k][2]].forces)[:, 0] * 1e-3
+            np.testing.assert_allclose(static[k], ref, rtol=1e-5, atol=1e-5)
+        self.assertTrue(all(w["static_kn"] is not None for w in data["walls"]))
+        self.assertIn("ESTA", last_result_text(data["key"]))
 
         with self.assertRaises(ValueError):     # no wave
             build_dynamic_view("data/UK_240416.dat", [("", 1.0)] * 3)
@@ -629,6 +686,21 @@ class TestRecordsAndFiles(unittest.TestCase):
             txt = fh.read()
         self.assertNotIn("THBS", txt)
         self.assertIn("STEPS: 50", txt)
+        self.assertNotIn("ESTA", txt)
+
+        # Static load cases to combine, typed on the command line.
+        loaded = self._write("cli_loaded.dat", "\n".join(_two_story_column(extra=[
+            "PLOD, 2, 0, 0.0, 0.0, -10.0, 0, 0, 0"])) + "\n")
+        self.assertEqual(main(["dynamic", loaded, "--wave", "x=" + acc, "--no-history",
+                               "--static-lc", "0:2", "-o", out, "-q"]), 0)
+        with open(out, encoding="utf-8") as fh:
+            txt = fh.read()
+        self.assertIn("STATIC LOAD CASES COMBINED: LC 0 x 2", txt)
+        esta = [l for l in txt.splitlines() if l.startswith("ESTA")][0].split(",")
+        self.assertAlmostEqual(float(esta[2]), -20.0, places=3)   # axial force, 2 x 10 kN
+        with unittest.mock.patch("sys.stderr"):
+            self.assertEqual(main(["dynamic", loaded, "--wave", "x=" + acc,
+                                   "--static-lc", "all", "-q"]), 1)   # invalid option
 
         with unittest.mock.patch("sys.stderr"):
             self.assertEqual(main(["dynamic", dat, "-q"]), 2)                       # no wave
@@ -640,6 +712,206 @@ class TestRecordsAndFiles(unittest.TestCase):
                                    "--wave", "x=" + acc]), 1)
             self.assertEqual(main(["dynamic", dat, "--wave", "x=missing.acc", "-q"]), 2)
 
+
+
+def _loaded_cantilever(extra=()):
+    """Cantilever with a tip mass and static loads in two load cases."""
+    return _cantilever(extra=[
+        "NMAS, 1, 2.0",
+        "PLOD, 1, 0, 0.0, 0.0, -5.0, 0, 0, 0",
+        "ELOD, 0, 0, 0, 0.0, 0.0, -3.0, 0.0, 0.0, -3.0",
+        "PLOD, 1, 1, 0.0, 4.0, 0.0, 0, 0, 0",
+    ] + list(extra))
+
+
+class TestStaticCombination(unittest.TestCase):
+    """Static member forces reported with, and added to, the envelopes."""
+
+    def _wave(self):
+        dt = 0.002
+        t, ag = _pulse(dt, 0.4)
+        return GroundMotion.from_samples(dt, ag)
+
+    def test_static_part_and_combined_envelope(self):
+        factors = {0: 1.0, 1: 0.5}
+        mdl = parse_input(_loaded_cantilever())
+        res = dynamic_model(mdl, waves={"y": self._wave()}, damping=0.03,
+                            static_load_cases=factors)
+        static = solve_model(parse_input(_loaded_cantilever()))
+        f = np.asarray(static.elms[0].forces)
+        ref = 1.0 * f[:, 0] + 0.5 * f[:, 1]
+        self.assertEqual(res.static_load_cases, factors)
+        np.testing.assert_allclose(res.elem_static[0], ref, rtol=1e-9, atol=1e-6)
+        # The member load shows in the static moment at mid-length.
+        self.assertNotAlmostEqual(ref[12], 0.5 * (ref[4] + ref[10]), delta=1.0)
+
+        # The response is that of the ground motion alone, with or without it.
+        plain = dynamic_model(parse_input(_loaded_cantilever()), waves={"y": self._wave()},
+                              damping=0.03)
+        self.assertIsNone(plain.elem_static)
+        np.testing.assert_allclose(res.elem_max, plain.elem_max, rtol=1e-12, atol=1e-9)
+        np.testing.assert_allclose(res.max_disp, plain.max_disp, rtol=1e-12, atol=1e-15)
+
+        rows = {}
+        for line in format_dynamic_results(mdl, histories=False).splitlines():
+            if line[:4] in ("EMAX", "EMIN", "ESTA", "ECMX", "ECMN"):
+                rows[line[:4]] = np.array([float(v) for v in line.split(",")[2:]])
+        self.assertEqual(len(rows["EMAX"]), 14)
+        np.testing.assert_allclose(rows["ESTA"], ref * 1e-3, atol=6e-5)
+        np.testing.assert_allclose(rows["ECMX"], rows["ESTA"] + rows["EMAX"], atol=2e-4)
+        np.testing.assert_allclose(rows["ECMN"], rows["ESTA"] + rows["EMIN"], atol=2e-4)
+        self.assertIn("STATIC LOAD CASES COMBINED: LC 0 x 1 + LC 1 x 0.5",
+                      format_dynamic_results(mdl, histories=False))
+        self.assertNotIn("ESTA", format_dynamic_results(plain_model(self._wave()),
+                                                        histories=False))
+
+    def test_mass_keyword_record_and_errors(self):
+        mdl = parse_input(_loaded_cantilever())
+        res = dynamic_model(mdl, waves={"y": self._wave()}, damping=0.03,
+                            mass_load_cases={0: 1.0}, static_load_cases="mass")
+        self.assertEqual(res.static_load_cases, {0: 1.0})
+
+        # DSTA records are the default, and "none" switches them off.
+        lines = _loaded_cantilever(extra=["DSTA, 0", "DSTA, 1, 0.5"])
+        mdl = parse_input(lines)
+        self.assertEqual(mdl.dyna.static_load_cases, {0: 1.0, 1: 0.5})
+        from classes.io import RegisterInputData
+        echo = parse_input(RegisterInputData(mdl).splitlines())
+        self.assertEqual(echo.dyna.static_load_cases, {0: 1.0, 1: 0.5})
+        res = dynamic_model(mdl, waves={"y": self._wave()}, damping=0.03)
+        self.assertEqual(res.static_load_cases, {0: 1.0, 1: 0.5})
+        res = dynamic_model(parse_input(lines), waves={"y": self._wave()}, damping=0.03,
+                            static_load_cases="none")
+        self.assertIsNone(res.elem_static)
+
+        with self.assertRaises(StbSolveError):
+            dynamic_model(parse_input(_loaded_cantilever()), waves={"y": self._wave()},
+                          static_load_cases={7: 1.0})
+        with self.assertRaises(StbSolveError):
+            dynamic_model(parse_input(_loaded_cantilever()), waves={"y": self._wave()},
+                          static_load_cases="everything")
+
+
+def plain_model(wave):
+    mdl = parse_input(_loaded_cantilever())
+    dynamic_model(mdl, waves={"y": wave}, damping=0.03)
+    return mdl
+
+
+def _wall_frame(model, extra=()):
+    """One bay with a rated wall (WWLL MODEL = model) and masses at the top."""
+    panel = ", 1, 9" if model == 3 else ""
+    return [
+        "MATE, 1, SUGI, 9500, 633, 5.0, 3.0e-06, 20",
+        "SECT, 1, C120, 1, 0, 120, 120",
+        "NODE, 1, 0, 0, 0",
+        "NODE, 2, 1.82, 0, 0",
+        "NODE, 3, 1.82, 0, 2.73",
+        "NODE, 4, 0, 0, 2.73",
+        "ELEM, 1, 1, 4, 1, 0.0",
+        "ELEM, 2, 2, 3, 1, 0.0",
+        "ELEM, 3, 4, 3, 1, 0.0",
+        "CONS, 1, 1, 1, 1, 1, 1, 1",
+        "CONS, 2, 1, 1, 1, 1, 1, 1",
+        "WWLL, 1, W1, {0}, 2.0, , , 0, 0.0083333333, 1, 2, 3, 4, , 1{1}".format(model, panel),
+        "NMAS, 3, 1.0",
+        "NMAS, 4, 1.0",
+    ] + list(extra)
+
+
+class TestWallShear(unittest.TestCase):
+    """Shear of the rated walls, for each way a wall is modelled."""
+
+    def _static_reference(self, model, loads):
+        """Wall shear [N] from the static solve, by the code the checks use."""
+        from stb_checks.wood import _wall_shear_for_load_case
+        mdl = solve_model(parse_input(_wall_frame(model, extra=loads)))
+        warnings = []
+        value = _wall_shear_for_load_case(mdl, mdl.wwalls[0], 0, {0: 0}, warnings) * 1e3
+        self.assertEqual(warnings, [])
+        return mdl, value
+
+    def test_equals_the_static_wall_shear_for_the_same_loads(self):
+        dt = 0.001
+        t, ag = _pulse(dt, 0.4, freq=5.0)
+        wave = GroundMotion.from_samples(dt, ag)
+        for model in (0, 1, 3):
+            with self.subTest(model=model):
+                mdl = parse_input(_wall_frame(model))
+                res = dynamic_model(mdl, waves={"x": wave}, out_nodes=[3, 4], out_walls=[1])
+                q = res.wall_hist[1]
+                k = int(np.argmax(np.abs(q)))
+                self.assertGreater(abs(q[k]), 100.0)
+                self.assertAlmostEqual(res.wall_max[0], np.max(q), delta=1e-6)
+                self.assertAlmostEqual(res.wall_min[0], np.min(q), delta=1e-6)
+
+                # Undamped: the structure carries the inertia forces of that
+                # instant, so the static solve under them gives the same state.
+                loads = []
+                for nid in (3, 4):
+                    a = res.node_hist[nid]["acc"][k]
+                    loads.append("PLOD, {0}, 0, {1!r}, {2!r}, 0, 0, 0, 0".format(
+                        nid, float(-1.0 * a[0]), float(-1.0 * a[1])))  # 1 t x m/s2 = kN
+                static, ref = self._static_reference(model, loads)
+                for nid in (3, 4):
+                    np.testing.assert_allclose(
+                        np.asarray(static.nodes_by_id[nid].disps)[0:3, 0],
+                        res.node_hist[nid]["disp"][k, 0:3], rtol=1e-6, atol=1e-10)
+                # The checks report the brace model without a sign.
+                if model == 0:
+                    self.assertAlmostEqual(abs(q[k]) / ref, 1.0, places=5)
+                else:
+                    self.assertAlmostEqual(q[k] / ref, 1.0, places=5)
+                # Positive when the top moves from N1 towards N2 (+X here).
+                drift = 0.5 * (res.node_hist[3]["disp"][k, 0] + res.node_hist[4]["disp"][k, 0])
+                self.assertGreater(q[k] * drift, 0.0)
+
+    def test_wall_carries_most_of_the_base_shear(self):
+        dt = 0.001
+        t, ag = _pulse(dt, 0.4, freq=5.0)
+        mdl = parse_input(_wall_frame(1))
+        res = dynamic_model(mdl, waves={"x": GroundMotion.from_samples(dt, ag)}, out_walls=[1])
+        k = int(np.argmax(np.abs(res.base_shear[:, 0])))
+        share = res.wall_hist[1][k] / res.base_shear[k, 0]
+        self.assertGreater(share, 0.5)
+        self.assertLess(share, 1.0)
+
+    def test_static_shear_and_result_text(self):
+        extra = ["PLOD, 4, 0, 3.0, 0, 0, 0, 0, 0", "DSTA, 0, 2.0", "DOUT, 2, 1"]
+        dt = 0.002
+        t, ag = _pulse(dt, 0.3, freq=5.0)
+        for model in (0, 1, 3):
+            with self.subTest(model=model):
+                mdl = parse_input(_wall_frame(model, extra=extra))
+                self.assertEqual(mdl.dyna.out_walls, [1])
+                res = dynamic_model(mdl, waves={"x": GroundMotion.from_samples(dt, ag)},
+                                    damping=0.05)
+                _, ref = self._static_reference(model, extra[:1])
+                self.assertAlmostEqual(res.wall_static[0] / (2.0 * ref), 1.0, places=6)
+                self.assertGreater(res.wall_static[0], 0.0)
+
+                txt = format_dynamic_results(mdl)
+                rows = {l.split(",")[0]: l for l in txt.splitlines() if l[:1] == "W"}
+                wmax = [float(v) for v in rows["WMAX"].split(",")[2:5]]
+                self.assertAlmostEqual(wmax[0], res.wall_max[0] * 1e-3, places=3)
+                kh = res.wall_stiffness[0] * res.wall_height[0]
+                self.assertAlmostEqual(
+                    wmax[2] * kh / max(res.wall_max[0], -res.wall_min[0]), 1.0, places=3)
+                wcmb = [float(v) for v in rows["WCMB"].split(",")[2:]]
+                self.assertAlmostEqual(wcmb[0], res.wall_static[0] * 1e-3, places=3)
+                self.assertAlmostEqual(wcmb[1], wcmb[0] + wmax[0], places=3)
+                self.assertEqual(txt.count("\nTHWL,"), res.num_steps + 1)
+
+    def test_models_without_walls_and_unknown_walls(self):
+        dt = 0.002
+        t, ag = _pulse(dt, 0.2)
+        wave = GroundMotion.from_samples(dt, ag)
+        mdl = _tip_mass_cantilever()
+        res = dynamic_model(mdl, waves={"y": wave})
+        self.assertEqual(res.wall_ids, [])
+        self.assertNotIn("WMAX", format_dynamic_results(mdl))
+        with self.assertRaises(StbSolveError):
+            dynamic_model(parse_input(_wall_frame(1)), waves={"x": wave}, out_walls=[9])
 
 if __name__ == "__main__":
     unittest.main()

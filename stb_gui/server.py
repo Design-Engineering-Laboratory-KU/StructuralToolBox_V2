@@ -229,6 +229,7 @@ def create_app(default_model=None, watch_client=False, exit_with_browser=None):
         mode2: int = Query(2),
         node: Optional[int] = Query(None, description="Node whose history is returned"),
         mass_lc: str = Query("auto"),
+        static_lc: str = Query("", description="Static load cases added to the member forces"),
     ):
         from stb_gui.dynamic_view import build_dynamic_view
 
@@ -239,17 +240,106 @@ def create_app(default_model=None, watch_client=False, exit_with_browser=None):
             data = build_dynamic_view(
                 path, [(wx, sx), (wy, sy), (wz, sz)], dt=dt, duration=duration,
                 damping_type=dtype, h1=h1, h2=h2, mode1=mode1, mode2=mode2,
-                node=node, mass_lc=mass_lc,
+                node=node, mass_lc=mass_lc, static_lc=static_lc,
             )
         except ValueError as ex:
             raise HTTPException(status_code=400, detail=str(ex))
         return JSONResponse(data)
+
+    @app.get("/api/dynamic/forces")
+    def api_dynamic_forces(
+        key: str = Query(..., description="key of the last run"),
+        component: str = Query(..., description="N, Qy, Qz, My or Mz"),
+    ):
+        from fastapi.responses import Response
+        from stb_gui.dynamic_view import last_result_forces
+
+        try:
+            data = last_result_forces(key, component)
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex))
+        if data is None:
+            raise HTTPException(status_code=404, detail="Result is gone; run the analysis again")
+        return Response(data, media_type="application/octet-stream")
 
     @app.get("/api/dynamic/text")
     def api_dynamic_text(key: str = Query(..., description="key of the last run")):
         from stb_gui.dynamic_view import last_result_text
 
         txt = last_result_text(key)
+        if txt is None:
+            raise HTTPException(status_code=404, detail="Result is gone; run the analysis again")
+        from fastapi.responses import PlainTextResponse
+        return PlainTextResponse(txt, media_type="text/plain; charset=utf-8")
+
+    @app.get("/api/pushover/defaults")
+    def api_pushover_defaults(
+        path: str = Query(..., description="Relative path under project root"),
+    ):
+        from stb_gui.pushover_view import pushover_defaults
+
+        try:
+            return JSONResponse(pushover_defaults(path))
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex))
+
+    @app.get("/api/pushover")
+    def api_pushover(
+        path: str = Query(..., description="Relative path under project root"),
+        static_lc: str = Query("", description="Load cases put on first, e.g. 0,1:0.5"),
+        lateral_lc: str = Query("", description="Load cases multiplied by the load factor"),
+        control: int = Query(1, description="0 load control, 1 displacement control"),
+        target: Optional[float] = Query(None, description="Load factor, or displacement in mm"),
+        steps: int = Query(50, description="Number of increments"),
+        node: Optional[int] = Query(None, description="Control node"),
+        direction: str = Query("", description="x, y or z; empty = that of the lateral loads"),
+        pdelta: int = Query(0, description="1 = include the P-Delta effect"),
+    ):
+        from stb_gui.pushover_view import build_pushover_view
+
+        try:
+            if control not in (0, 1):
+                raise ValueError("control must be 0 or 1")
+            if steps < 1 or steps > 5000:
+                raise ValueError("steps must be between 1 and 5000")
+            if direction.strip().lower() not in ("", "x", "y", "z"):
+                raise ValueError("direction must be x, y or z")
+            data = build_pushover_view(
+                path, static_lc=static_lc, lateral_lc=lateral_lc, control=control,
+                target=target, steps=steps, node=node, direction=direction.strip().lower(),
+                pdelta=(pdelta == 1),
+            )
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex))
+        return JSONResponse(data)
+
+    @app.get("/api/pushover/forces")
+    def api_pushover_forces(
+        key: str = Query(..., description="key of the last run"),
+        component: str = Query(..., description="N, Qy, Qz, My or Mz"),
+    ):
+        from fastapi.responses import Response
+        from stb_gui.pushover_view import last_result_forces
+
+        try:
+            data = last_result_forces(key, component)
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex))
+        if data is None:
+            raise HTTPException(status_code=404, detail="Result is gone; run the analysis again")
+        return Response(data, media_type="application/octet-stream")
+
+    @app.get("/api/pushover/text")
+    def api_pushover_text(
+        key: str = Query(..., description="key of the last run"),
+        step: Optional[int] = Query(None, description="Step to write (default: the last)"),
+    ):
+        from stb_gui.pushover_view import last_result_text
+
+        try:
+            txt = last_result_text(key, step)
+        except ValueError as ex:
+            raise HTTPException(status_code=400, detail=str(ex))
         if txt is None:
             raise HTTPException(status_code=404, detail="Result is gone; run the analysis again")
         from fastapi.responses import PlainTextResponse
