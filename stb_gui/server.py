@@ -257,6 +257,9 @@ def create_app(default_model=None, watch_client=False, exit_with_browser=None):
         node: Optional[int] = Query(None, description="Node whose history is returned"),
         mass_lc: str = Query("auto"),
         static_lc: str = Query("", description="Static load cases added to the member forces"),
+        linear: int = Query(0, description="1 = keep the nonlinear springs elastic"),
+        pdelta: int = Query(0, description="1 = P-Delta effect (nonlinear analysis)"),
+        kdamp: int = Query(0, description="1 = damping follows the tangent stiffness"),
     ):
         from stb_gui.dynamic_view import build_dynamic_view
 
@@ -268,6 +271,7 @@ def create_app(default_model=None, watch_client=False, exit_with_browser=None):
                 path, [(wx, sx), (wy, sy), (wz, sz)], dt=dt, duration=duration,
                 damping_type=dtype, h1=h1, h2=h2, mode1=mode1, mode2=mode2,
                 node=node, mass_lc=mass_lc, static_lc=static_lc,
+                linear=(linear == 1), pdelta=(pdelta == 1), tangent_damping=(kdamp == 1),
             )
         except ValueError as ex:
             raise HTTPException(status_code=400, detail=str(ex))

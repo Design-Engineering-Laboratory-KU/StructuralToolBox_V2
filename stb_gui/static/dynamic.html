@@ -53,6 +53,15 @@
     <p class="pn-note">長期荷重は、部材力に足す荷重ケースです。例: <code>0,1</code>、係数つきは <code>0,1:0.5</code>、質量と同じケースは <code>mass</code>。</p>
   </section>
 
+  <section class="pn-section" id="dyNonlinear" hidden>
+    <h2 class="pn-title">弾塑性</h2>
+    <p id="dySpringNote" class="pn-note"></p>
+    <label class="pn-check" title="非線形ばね（SKEL）を降伏させず、弾性のまま解きます"><input type="checkbox" id="dyLinear"> 弾性のまま解く</label>
+    <label class="pn-check" title="長期荷重による軸力で、水平変位に応じた付加曲げ（P-Δ 効果）を考えます"><input type="checkbox" id="dyPdelta"> P-Δ 効果</label>
+    <label class="pn-check" title="剛性比例の減衰を、初期剛性ではなく、その時点の剛性（瞬間剛性）に比例させます"><input type="checkbox" id="dyKdamp"> 瞬間剛性比例の減衰</label>
+    <label class="pn-check" title="降伏したばねの位置に丸を表示します"><input type="checkbox" id="dyMarkers" checked> 降伏位置</label>
+  </section>
+
   <section class="pn-section">
     <h2 class="pn-title">再生</h2>
     <div class="pn-slider">

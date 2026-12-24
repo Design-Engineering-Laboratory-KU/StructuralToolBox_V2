@@ -160,7 +160,8 @@ def dynamic_model(mdl, waves=None, dt=None, duration=None, damping=None,
                   mass_load_cases="auto", vertical=False,
                   out_nodes=None, out_elems=None, snapshot_dt=None, base_dir=None,
                   levels=None, static_load_cases=None, out_walls=None,
-                  snapshot_forces=False):
+                  snapshot_forces=False, nonlinear=None, pdelta=None,
+                  tangent_damping=None):
     """Run the time-history analysis on the model; the result is ``mdl.dynamic``.
 
     Arguments left as None are taken from the model's DYNA, DAMP, WAVE and
@@ -182,6 +183,14 @@ def dynamic_model(mdl, waves=None, dt=None, duration=None, damping=None,
         that of the ground motion alone. The model is solved statically first
         if it has not been.
     out_walls: rated wall (WWLL) ids whose shear history is recorded.
+    nonlinear: follow the nonlinear springs (SKEL, NLEJ, NLAX, NLWW). None:
+        nonlinear when the model has such springs. The static load cases are
+        then put on the structure before the ground motion, and the response
+        is the change from that state.
+    pdelta, tangent_damping: for the nonlinear analysis; None takes the DYNA
+        record (default off). pdelta adds the P-Delta effect of the axial
+        forces under the static load cases; tangent_damping makes the
+        stiffness-proportional damping follow the tangent stiffness.
     snapshot_forces: also keep the member forces of every snapshot
         (``snapshot_forces``), for drawing force diagrams over time. A number
         is the largest size in bytes to keep; above it they are left out.
@@ -265,11 +274,30 @@ def dynamic_model(mdl, waves=None, dt=None, duration=None, damping=None,
             # The static forces to combine come from the ordinary static solve.
             Solve(mdl)
 
-        DynamicSolve(
-            mdl, resolved, dt, duration, damping, mass_load_cases, vertical,
-            out_nodes, out_elems, snapshot_dt, levels,
-            out_walls, static_load_cases, snapshot_forces,
-        )
+        from classes.nlsystem import has_nonlinear_springs
+        if nonlinear is None:
+            nonlinear = has_nonlinear_springs(mdl)
+        if pdelta is None:
+            pdelta = bool(settings.pdelta) if settings is not None and settings.pdelta is not None else False
+        if tangent_damping is None:
+            tangent_damping = bool(settings.tangent_damping) \
+                if settings is not None and settings.tangent_damping is not None else False
+        if nonlinear:
+            from classes.nldynamic import NonlinearDynamicSolve
+            NonlinearDynamicSolve(
+                mdl, resolved, dt, duration, damping, mass_load_cases, vertical,
+                out_nodes, out_elems, snapshot_dt, levels,
+                out_walls, static_load_cases, snapshot_forces,
+                pdelta, tangent_damping,
+            )
+        else:
+            if pdelta:
+                notes = notes + ["The P-Delta effect is part of the nonlinear analysis only: ignored"]
+            DynamicSolve(
+                mdl, resolved, dt, duration, damping, mass_load_cases, vertical,
+                out_nodes, out_elems, snapshot_dt, levels,
+                out_walls, static_load_cases, snapshot_forces,
+            )
     except Exception as ex:
         raise StbSolveError(str(ex))
 

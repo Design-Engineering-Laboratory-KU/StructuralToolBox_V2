@@ -109,9 +109,9 @@ NMAS_FMTS = [">6", ">10"]
 NMAS_NAMES = ["NODE", "MASS"]
 NMAS_UNITS = ["", "t"]
 
-DYNA_FMTS = [">8", ">8", ">8"]
-DYNA_NAMES = ["DT", "TEND", "SNAP"]
-DYNA_UNITS = ["s", "s", "s"]
+DYNA_FMTS = [">8", ">8", ">8", ">6", ">6"]
+DYNA_NAMES = ["DT", "TEND", "SNAP", "PDELTA", "KDAMP"]
+DYNA_UNITS = ["s", "s", "s", "", ""]
 
 DAMP_FMTS = [">4", ">8", ">8", ">6", ">6", ">8", ">8"]
 DAMP_NAMES = ["TYPE", "H1", "H2", "MODE1", "MODE2", "T1", "T2"]
@@ -330,7 +330,8 @@ SECTION_HEADERS: dict[str, list[str]] = {
         "# --- SKELETON CURVE(SKEL) ---",
         "# SKEL, ID, NAME, HYST, SIDE, F1, A2[, F2, A3, ...]",
         *_notes(
-            "#   HYST: 0=ORIGIN-ORIENTED SLIP;  SIDE: 0=BOTH  1=POSITIVE ONLY  -1=NEGATIVE ONLY",
+            "#   HYST: 0=ELASTIC UNLOADING  1=SLIP  2=BILINEAR (KINEMATIC)  3=TAKEDA",
+            "#   SIDE: 0=BOTH  1=POSITIVE ONLY  -1=NEGATIVE ONLY (HYST 0 AND 1)",
             "#   F1, F2, ...: force at the break points (kN, or kNm for a rotational spring)",
             "#   A2, A3, ...: stiffness after each break point / initial stiffness (may be negative)",
         ),
@@ -447,7 +448,7 @@ def example_line(key: str) -> str:
         "LCMB": record_line("LCMB", [">6", ">10", ">6", ">6", ">6", ">6"], [2, "EX(+)", 2.0, 0, 1.0, 1]),
         "PLOD": record_line("PLOD", PLOD_FMTS, [1, 0, 0.0, 0.0, -5.0, 0.0, 0.0, 0.0]),
         "NMAS": record_line("NMAS", NMAS_FMTS, [1, 2.0]),
-        "DYNA": record_line("DYNA", DYNA_FMTS, [0.01, 30.0, 0.02]),
+        "DYNA": record_line("DYNA", DYNA_FMTS, [0.01, 30.0, 0.02, 0, 0]),
         "DAMP": record_line("DAMP", DAMP_FMTS, [1, 0.05, "", 1, "", "", ""]),
         "WAVE": record_line("WAVE", WAVE_FMTS, [0, "wave_x.acc", 1.0]),
         "DOUT": "DOUT,    0,      1",

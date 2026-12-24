@@ -1,10 +1,12 @@
-# --- Sample for the pushover analysis (stb pushover): two-storey steel frame ---
+# --- Sample for the pushover analysis (stb pushover) and the nonlinear
+#     time-history analysis (stb dynamic): two-storey steel frame ---
 #
 # One bay of 6 m, storeys of 3.5 m, in the XZ plane, fixed at the base.
 # Plastic hinges at both ends of the beams and at the column bases.
 #   LC 0: floor load on the beams (put on first, PSTA)
 #   LC 1: lateral loads, 1 : 2 over the height (multiplied by the load factor, PLAT)
 # Run:  stb pushover data/sample_pushover.dat -o tests/_tmp_out/sample_pushover.psh
+#       stb dynamic  data/sample_pushover.dat -o tests/_tmp_out/sample_pushover.dyn
 # Units: m, kN, kN/m, kNm; N/mm2 and mm where noted.
 
 # --- MATERIAL(MATE) ---
@@ -68,8 +70,11 @@ PLOD,      5,    1,  100.0,    0.0,    0.0,    0.0,    0.0,    0.0
 #   F: kNm for member-end hinges;  A: stiffness after the break point / 6EI/L
 #   Mp = Zp x Fy:  beam 542 cm3 x 235 = 127 kNm,  column 786 cm3 x 235 = 185 kNm
 
-SKEL,      1,   BEAM-MP,    0,    0,    127.0,     0.01
-SKEL,      2,    COL-MP,    0,    0,    185.0,     0.01
+#   HYST 2: bilinear (kinematic) rule, for the unloading and reloading of the
+#   time-history analysis; the pushover analysis only goes up the skeleton
+
+SKEL,      1,   BEAM-MP,    2,    0,    127.0,     0.01
+SKEL,      2,    COL-MP,    2,    0,    185.0,     0.01
 
 # --- NONLINEAR MEMBER-END SPRING(NLEJ) ---
 # NLEJ, ELEM, Ryi, Rzi, Ryj, Rzj   (SKEL ids; blank = linear)
@@ -87,6 +92,16 @@ PSTA,      0,      1.0
 PLAT,      1,      1.0
 PUSH,      1,    200.0,     80,      5,    X,      1
 DLVL,      3.5,      7.0
+
+# --- TIME HISTORY (WAVE, DAMP, DYNA, DSTA) ---
+#   The mass comes from LC 0 (LNME type 1). LC 0 is put on the frame first (DSTA),
+#   then the sample wave acts in X at 1.5 times its size. Damping 2 % at mode 1.
+# DYNA, DT, TEND, SNAP, PDELTA, KDAMP
+
+WAVE,      X, sample_wave.acc,    1.5
+DAMP,      1,     0.02
+DYNA,       ,     20.0,       ,      1,      0
+DSTA,      0,      1.0
 
 # --- LOAD CASE NAME(LNME) ---
 LNME,      0,      1,      DL

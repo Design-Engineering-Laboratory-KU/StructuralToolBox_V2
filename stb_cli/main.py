@@ -288,6 +288,9 @@ def cmd_dynamic(args):
             vertical=args.vertical,
             levels=levels,
             static_load_cases=static_load_cases,
+            nonlinear=False if args.linear else None,
+            pdelta=True if args.pdelta else None,
+            tangent_damping=True if args.tangent_damping else None,
         )
         txt = format_dynamic_results(mdl, histories=not args.no_history)
     except StbSolveError as ex:
@@ -647,6 +650,21 @@ def _build_parser():
         help="Static load cases whose member forces are added to the force "
              "envelopes, e.g. 0,1:0.5; 'mass' = the load cases that define the "
              "mass; 'none' = none (default: the DSTA records)",
+    )
+    p_dyn.add_argument(
+        "--linear", action="store_true",
+        help="Keep the nonlinear springs (SKEL, NLEJ, NLAX, NLWW) elastic. "
+             "Default: nonlinear when the model has such springs",
+    )
+    p_dyn.add_argument(
+        "--pdelta", action="store_true",
+        help="Nonlinear analysis: include the P-Delta effect of the axial "
+             "forces under the static load cases (default: the DYNA record)",
+    )
+    p_dyn.add_argument(
+        "--tangent-damping", action="store_true",
+        help="Nonlinear analysis: the stiffness-proportional damping follows "
+             "the tangent stiffness (default: the initial stiffness)",
     )
     p_dyn.add_argument(
         "--no-history", action="store_true",

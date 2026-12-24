@@ -74,7 +74,8 @@ flowchart LR
 | `solve.py` | 剛性行列・荷重ベクトルを組み、連立方程式を解く |
 | `modal.py` | 固有値解析（固有周期、振動数、モード形） |
 | `dynamic.py`, `wave.py` | 時刻歴応答解析（Newmark-β 法）、地震波 `.acc` の読み込み |
-| `pushover.py`, `nlspring.py` | 荷重増分解析（静的弾塑性、P-Δ）、非線形ばねの骨格曲線と状態 |
+| `pushover.py`, `nlspring.py`, `nlsystem.py` | 荷重増分解析（静的弾塑性、P-Δ）、非線形ばねの骨格曲線・履歴則（スリップ、バイリニア、武田型）、増分解析と時刻歴で共用するばねの組み込み |
+| `nldynamic.py` | 弾塑性の時刻歴応答解析（Newmark-β 法の各ステップで Newton 反復） |
 | `nd.py` | 節点 |
 | `elm.py` | 梁・柱などの1D部材（要素剛性は [`element_stiffness_matrix.md`](element_stiffness_matrix.md)） |
 | `mat.py` | 材料 |

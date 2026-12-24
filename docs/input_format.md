@@ -550,7 +550,7 @@ almost the same period, so name a higher mode (for example `DAMP, 2, 0.03,
 ### `DYNA` — time step and duration
 
 ```
-DYNA, DT, TEND[, SNAP]
+DYNA, DT, TEND[, SNAP[, PDELTA[, KDAMP]]]
 ```
 
 | Field | Unit | Description |
@@ -558,6 +558,8 @@ DYNA, DT, TEND[, SNAP]
 | DT | s | Integration time step. Blank = the sampling interval of the ground motion |
 | TEND | s | Duration. Blank = the length of the longest ground motion |
 | SNAP | s | Interval at which whole deformed shapes are kept (default `0.02`) |
+| PDELTA | — | `1` = include the P-Δ effect of the static load cases (`DSTA`). Nonlinear analysis only; default `0` |
+| KDAMP | — | Stiffness-proportional damping follows `0` = the initial stiffness (default), `1` = the tangent stiffness. Nonlinear analysis only |
 
 ### `DLVL` — levels for the level response
 
@@ -590,7 +592,13 @@ the highest node is written.
 DSTA, LC[, FACTOR]
 ```
 
-One record per load case; `FACTOR` defaults to `1.0`. The static member
+One record per load case; `FACTOR` defaults to `1.0`.
+
+In a nonlinear analysis (the model has `NLEJ`, `NLAX` or `NLWW` records)
+these load cases are put on the structure before the ground motion starts:
+they use up part of the strength of the springs and give the axial forces of
+the P-Δ effect. In a linear analysis they do not change the response: the
+static member
 forces and wall shears of these load cases, each times its factor, are
 written next to the envelopes of the time-history analysis and added to them
 (`ESTA`, `ECMX`, `ECMN`, `WCMB`). Typically the long-term cases, e.g. dead
@@ -603,7 +611,8 @@ solved statically for this, so these load cases must solve.
 ## Nonlinear springs and pushover analysis (optional)
 
 These records are read by `stb pushover` (static elasto-plastic analysis by
-load increments). `stb solve`, `stb modal` and `stb dynamic` ignore them:
+load increments) and by `stb dynamic` (time-history analysis, which becomes
+nonlinear when the model has them). `stb solve` and `stb modal` ignore them:
 the springs keep their elastic stiffness there.
 
 Members stay elastic. Yielding is put into springs at three places: the
@@ -620,7 +629,7 @@ SKEL, ID, NAME, HYST, SIDE, F1, A2[, F2, A3[, F3, A4 ...]]
 | Col | Unit | Description |
 |-----|------|-------------|
 | ID | — | Skeleton id, `1` or more |
-| HYST | — | Hysteresis rule. `0` = unload at the initial stiffness, and slide at zero force (the only rule so far) |
+| HYST | — | Hysteresis rule for unloading and reloading, see below: `0` = origin-oriented slide, `1` = slip (timber), `2` = bilinear / multilinear kinematic (steel), `3` = Takeda type (reinforced concrete). `stb pushover` only goes up the skeleton, so the rule matters for `stb dynamic` |
 | SIDE | — | `0` = both signs (symmetric), `1` = positive side only, `-1` = negative side only. With `1` an axial spring works in tension only and is slack in compression |
 | F1, F2, ... | kN or kNm | Force at the break points: kNm for `NLEJ`, kN for `NLAX` and `NLWW`. `F1` is the yield force |
 | A2, A3, ... | — | Stiffness after each break point divided by the initial stiffness |
@@ -630,6 +639,17 @@ stiffness is `A2` times the initial one up to `F2`, then `A3` times, and so
 on; the last ratio holds from there on. `0` as the last ratio is a plateau
 (perfectly plastic). A negative ratio is a falling branch: the next force
 must then be lower, and a falling last branch stops at zero force.
+
+Hysteresis rules (`HYST`). All of them follow the skeleton while the
+deformation grows beyond what was reached before.
+
+| HYST | Rule | Unloading and reloading |
+|------|------|-------------------------|
+| `0` | Elastic unloading | Unloads at the initial stiffness down to zero force, slides at zero force, and picks the skeleton up again where the other side was left. Tension-only braces (`SIDE 1`) |
+| `1` | Slip | Each side keeps its largest point. Below it the force is on the line of the initial stiffness through that point, and zero where that line is below zero: the slack of a nailed or bolted timber wall or joint. A cycle inside the largest deformation absorbs no energy |
+| `2` | Bilinear (kinematic) | Unloads at the initial stiffness and yields again after twice the yield force (Masing rule; with several break points the loop is the skeleton at twice the scale). Needs `SIDE 0` and ratios that do not rise and are not negative |
+| `3` | Takeda type | `F1` = cracking, `F2` = yield (with `F1` alone they coincide). Unloads at a stiffness that drops as the largest deformation grows: (Fm + Fc) / (dm + dc) before yielding, (Fy + Fc) / (dy + dc) × (dm / dy)^−0.4 after. From zero force it aims at the largest point of the other side (its cracking point at first, its yield point once either side has yielded). Needs `SIDE 0` |
+
 
 ```
 SKEL, 1, MP100,  0, 0, 100.0, 0.0                    # hinge, Mp = 100 kNm, perfectly plastic
@@ -880,10 +900,20 @@ returns the result (also kept in `mdl.modal`): `periods`, `frequencies`,
 Solves M ü + C u̇ + K u = −M r a_g(t) for the displacement u relative to the
 ground, with the stiffness, diaphragm ties, supports and mass of the
 eigenvalue analysis (see above for where the mass comes from). The model is
-not reduced to a stick model: every node and member takes part. The response
-is linear elastic, and it is the response to the ground motion alone. Static
-load cases can be added to the member forces and wall shears afterwards
-(`DSTA` or `--static-lc`).
+not reduced to a stick model: every node and member takes part. Without
+nonlinear springs the response is linear elastic, and it is the response to
+the ground motion alone. Static load cases can be added to the member forces
+and wall shears afterwards (`DSTA` or `--static-lc`).
+
+**Nonlinear analysis.** When the model has nonlinear springs (`SKEL` with
+`NLEJ`, `NLAX`, `NLWW`), the same command solves M ü + C u̇ + F(u) =
+P_static − M r a_g(t): the springs follow their skeleton and hysteresis rule,
+with Newton iterations in every time step. The static load cases (`DSTA` or
+`--static-lc`) are put on the structure first, and the displacements, member
+forces (`EMAX`, `EMIN`, `THEL`) and wall shears written are the change from
+that state; `ESTA` and `WCMB` give the forces of that state, `ECMX` / `ECMN`
+the totals. A step that does not converge is halved (up to 8 times). The
+members themselves stay elastic. `--linear` keeps the springs elastic.
 
 Integration is Newmark's average acceleration method (β = 1/4), which is
 stable for any time step; accuracy needs a step of about 1/20 of the shortest
@@ -899,6 +929,9 @@ than 1/20 of the first period.
 | `--levels Z1,Z2,...` | Floor elevations for the level response (replaces `DLVL`) |
 | `--static-lc LC[:FACTOR],...` | Static load cases added to the force envelopes, e.g. `0,1:0.5`. `mass` = the load cases that define the mass, `none` = none (replaces `DSTA`) |
 | `--no-history` | Write the maximum values only |
+| `--linear` | Keep the nonlinear springs elastic (linear analysis) |
+| `--pdelta` | P-Δ effect of the static load cases (replaces `DYNA` PDELTA; nonlinear analysis) |
+| `--tangent-damping` | Stiffness-proportional damping follows the tangent stiffness (replaces `DYNA` KDAMP; nonlinear analysis) |
 
 Output (`.dyn`, `#` lines are comments):
 
@@ -917,7 +950,10 @@ Output (`.dyn`, `#` lines are comments):
 | `THND` | History of the nodes named in `DOUT` |
 | `THEL` | History of the member forces of the elements named in `DOUT` (ground motion alone) |
 | `THWL` | History of the shear of the walls named in `DOUT` (ground motion alone) |
-| `THEN` | History of input, kinetic, damping and strain energy |
+| `THEN` | History of input, kinetic, damping and strain energy (nonlinear: the last one is the work of the restoring forces, elastic energy plus the energy absorbed by the springs) |
+| `SPMX` | Nonlinear analysis. Per spring: largest and smallest force and deformation (totals, with the static loads), ductility (largest deformation / yield deformation), cumulative inelastic deformation, deformation at the end, and the number of break points passed |
+| `SYLD` | Nonlinear analysis. The order of yielding: the time at which each spring first passed each break point of its skeleton |
+| `THSP` | Nonlinear analysis. Force – deformation history (the hysteresis loop) of the springs of the elements and walls named in `DOUT` |
 
 The wall shear is positive when the top of the wall moves from its first to
 its second bottom corner relative to the bottom. It is K × shear deformation
@@ -937,6 +973,26 @@ returns the result (also kept in `mdl.dynamic`): `times`, `ground_acc`,
 `level_drift()`, `snapshot_times`, `snapshot_disps` and
 `modal` (the eigenvalue result of the same system). Arguments left out are
 taken from the records. `format_dynamic_results(mdl)` gives the `.dyn` text.
+
+A nonlinear result also has `nonlinear`, `springs`, `events` (step, spring,
+break point), `spring_max_force`, `spring_min_force`, `spring_max_def`,
+`spring_min_def`, `spring_ductility`, `spring_cum`, `spring_final_def`,
+`spring_hist_def` / `spring_hist_force` (every step, every spring, unless the
+model is very large), `residual_disp` and `cut_steps`. Arguments:
+`nonlinear=False` keeps the springs elastic, `pdelta=True`,
+`tangent_damping=True`.
+
+Notes on the nonlinear analysis:
+
+- With damping proportional to the initial stiffness, the damping forces of a
+  yielding storey stay as large as if it were elastic, and the base shear
+  (which is computed from the inertia forces and so includes the damping
+  forces) can exceed the strength of the storey. `KDAMP 1` /
+  `--tangent-damping` lowers the damping with the stiffness.
+- Hinge strengths do not depend on the axial force, and springs at
+  wall-element walls (`WWLL` MODEL 3) are not supported, as in `stb pushover`.
+- `data/sample_pushover.dat` has the records for both analyses:
+  `stb dynamic data/sample_pushover.dat -o out.dyn`.
 
 `data/sample_wave.acc` is a synthetic record for trying the command out. It
 is not a recorded earthquake and not a design ground motion.

@@ -24,6 +24,7 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import splu
 
 from modal import DIRECTION_NAMES, ModalResult, ModalSolve
+from nlsystem import NUM_FORCES
 from solve import LARGE_SYSTEM_NNZ, _FORCE_SIGN_FLAT, _FORCE_SIGN_VERT
 from wood_wall import WOOD_WALL_MODEL_EQ_BRACE
 
@@ -39,7 +40,6 @@ MAX_SNAPSHOTS = 6000
 POST_CHUNK = 256
 # Modes reported in the result (and available as damping references).
 REPORT_MODES = 6
-NUM_FORCES = 14   # member forces per element: 12 end forces, My and Mz at mid-length
 # A node this far below a level still belongs to it (rounded elevations).
 LEVEL_TOLERANCE = 1.0e-2
 
@@ -93,9 +93,12 @@ class DynamicSettings:
         self.out_walls = []       # rated wall (WWLL) ids with a recorded history
         self.levels = []          # elevations [m] for the level response (DLVL)
         self.static_load_cases = {}   # {load case: factor} added to the envelopes (DSTA)
+        self.pdelta = None            # nonlinear analysis: P-Delta effect (bool)
+        self.tangent_damping = None   # nonlinear analysis: damping follows the tangent stiffness
 
     def is_empty(self):
         return (self.dt is None and self.duration is None and self.snapshot_dt is None
+                and self.pdelta is None and self.tangent_damping is None
                 and self.damping is None and not self.waves
                 and not self.out_nodes and not self.out_elems and not self.out_walls
                 and not self.levels and not self.static_load_cases)
@@ -163,6 +166,34 @@ class DynamicResult:
         self.snapshot_times = None   # (frames,)
         self.snapshot_disps = None   # (frames, nodes, 6) float32, relative
         self.snapshot_forces = None  # (frames, elements, 14) float32, on request
+
+        # Nonlinear analysis (nldynamic.py). Displacements, member forces and
+        # wall shears above are then the change from the state under the
+        # static load cases.
+        self.nonlinear = False
+        self.pdelta = False
+        self.tangent_damping = False
+        self.springs = []            # SpringInfo
+        self.events = []             # (step, spring index, break points passed)
+        self.spring_k0 = None        # (springs,)
+        self.spring_dy = None        # yield deformation
+        self.spring_static_def = None    # under the static load cases
+        self.spring_static_force = None
+        self.spring_max_def = None
+        self.spring_min_def = None
+        self.spring_max_force = None
+        self.spring_min_force = None
+        self.spring_final_def = None     # at the end of the analysis
+        self.spring_final_force = None
+        self.spring_segment = None       # break points of the skeleton passed
+        self.spring_ductility = None     # largest
+        self.spring_cum = None           # cumulative inelastic deformation
+        self.spring_out = []             # springs whose history goes to the result file
+        self.spring_hist_index = None    # springs with a recorded history
+        self.spring_hist_def = None      # (steps + 1, recorded springs) float32
+        self.spring_hist_force = None
+        self.cut_steps = 0               # time steps that had to be cut to converge
+        self.residual_disp = None        # (nodes, 6) at the end of the analysis
 
     @property
     def num_steps(self):
@@ -637,7 +668,12 @@ class _PostProcessor:
         self.mass = mass
         res.base_shear = np.zeros((steps + 1, 3))
 
-        self.recovery = ElemForceRecovery(mdl.elms, solver.ndof)
+        # A nonlinear solve brings its own (the hinges at rigid ends change it).
+        self.recovery = getattr(solver, "recovery", None) or ElemForceRecovery(mdl.elms, solver.ndof)
+        self.Fc, self.spring_wall, n_spr = getattr(solver, "spring_post", None) or (None, None, 0)
+        self.buf_c = np.zeros((n_spr, POST_CHUNK)) if n_spr else None
+        self.initial_forces = getattr(solver, "initial_forces", None)
+        self.initial_wall_shear = getattr(solver, "initial_wall_shear", None)
         res.elem_ids = list(self.recovery.ids)
         ne = self.recovery.n
         res.elem_max = np.full((ne, NUM_FORCES), -np.inf)
@@ -753,11 +789,14 @@ class _PostProcessor:
         # Storey shear below a level: everything at and above it.
         res.level_shear[ks] = np.cumsum(force[:, ::-1, :], axis=1)[:, ::-1, :]
 
-    def add(self, k, u, v, a):
+    def add(self, k, u, v, a, c=None):
+        """State of step k; c is the change of the spring corrections (nonlinear)."""
         j = len(self.buf_k)
         self.buf[0][:, j] = u
         self.buf[1][:, j] = v
         self.buf[2][:, j] = a
+        if self.buf_c is not None:
+            self.buf_c[:, j] = c
         self.buf_k.append(k)
         if len(self.buf_k) == POST_CHUNK:
             self.flush()
@@ -768,7 +807,12 @@ class _PostProcessor:
         for arr in (res.elem_max, res.elem_min, res.wall_max, res.wall_min):
             if arr.size:
                 arr[~np.isfinite(arr)] = 0.0
-        if self.static_load_cases:
+        if self.initial_forces is not None:
+            # Nonlinear: the forces of the state the ground motion started from.
+            res.static_load_cases = dict(self.static_load_cases)
+            res.elem_static = self.initial_forces
+            res.wall_static = self.initial_wall_shear
+        elif self.static_load_cases:
             self._static_part()
 
     def _static_part(self):
@@ -824,6 +868,8 @@ class _PostProcessor:
             self._flush_levels(ks, Un, Aabs)
 
         F = self.recovery.forces(U)
+        if self.buf_c is not None and F.shape[0]:
+            F += np.asarray(self.Fc @ self.buf_c[:, :m]).reshape(F.shape[0], NUM_FORCES, m)
         if F.shape[0]:
             np.maximum(res.elem_max, np.max(F, axis=2), out=res.elem_max)
             np.minimum(res.elem_min, np.min(F, axis=2), out=res.elem_min)
@@ -837,6 +883,10 @@ class _PostProcessor:
             res.elem_hist[eid][ks] = F[idx].T
         if self.walls.n:
             Q = self.walls.shear(U, F)
+            if self.buf_c is not None:
+                # Nonlinear panels: replace the elastic part of their shear.
+                for i in np.nonzero(self.spring_wall >= 0)[0]:
+                    Q[self.spring_wall[i]] -= self.buf_c[i, :m]
             np.maximum(res.wall_max, np.max(Q, axis=1), out=res.wall_max)
             np.minimum(res.wall_min, np.min(Q, axis=1), out=res.wall_min)
             for wid, idx in self.hist_walls:
@@ -851,6 +901,65 @@ class _PostProcessor:
                 res.snapshot_forces[frames[ok]] = np.transpose(F[:, :, sel[ok]], (2, 0, 1))
 
         self.buf_k = []
+
+
+def _spring_units(res, i):
+    """(force scale to kN or kNm, deformation scale to rad or mm) of spring i."""
+    return 1.0e-3, (1.0 if res.springs[i].kind == 0 else 1.0e3)
+
+
+def _format_springs(res):
+    """Maxima of the nonlinear springs and the order in which they yielded."""
+    from nlsystem import SPRING_KIND_NAMES
+
+    lns = "# --- NONLINEAR SPRING RESPONSE (SPMX) ---\n"
+    lns += "#   force: kNm (EJNT), kN (AXIAL, WALL); deformation: rad (EJNT), mm (AXIAL, WALL)\n"
+    lns += "#   Forces and deformations are totals (with the static load cases)\n"
+    lns += "#   DUCT: largest deformation / yield deformation.  CUM: cumulative inelastic deformation\n"
+    lns += "#   DEND: deformation at the end of the analysis.  POINT: break points of the skeleton passed\n"
+    lns += "#   KIND,     ID,  COMP,         FMAX,         FMIN,          DMAX,          DMIN,       DUCT,           CUM,          DEND, POINT\n"
+    for i, s in enumerate(res.springs):
+        fs, ds = _spring_units(res, i)
+        lns += "SPMX, {0:>6}, {1:>6}, {2:>5}, {3:>12.4f}, {4:>12.4f}, {5:>13.6e}, {6:>13.6e}, {7:>10.4f}, {8:>13.6e}, {9:>13.6e}, {10:>5}\n".format(
+            SPRING_KIND_NAMES[s.kind], s.owner_id, s.comp,
+            res.spring_max_force[i] * fs, res.spring_min_force[i] * fs,
+            res.spring_max_def[i] * ds, res.spring_min_def[i] * ds,
+            res.spring_ductility[i], res.spring_cum[i] * ds, res.spring_final_def[i] * ds,
+            int(res.spring_segment[i]))
+    lns += "\n"
+    if res.events:
+        lns += "# --- YIELDING IN ORDER (SYLD): when a spring first passed a point of its skeleton ---\n"
+        lns += "#     NO,       TIME,   KIND,     ID,  COMP, POINT\n"
+        lns += "#                (s)\n"
+        for no, (step, i, seg) in enumerate(res.events, 1):
+            s = res.springs[i]
+            lns += "SYLD, {0:>5}, {1:>10.4f}, {2:>6}, {3:>6}, {4:>5}, {5:>5}\n".format(
+                no, res.times[step], SPRING_KIND_NAMES[s.kind], s.owner_id, s.comp, seg)
+        lns += "\n"
+    return lns
+
+
+def _format_spring_histories(res):
+    """Force and deformation histories (hysteresis loops) of the recorded springs."""
+    from nlsystem import SPRING_KIND_NAMES
+
+    lns = ""
+    wanted = set(res.spring_out or [])
+    cols = [(j, int(i)) for j, i in enumerate(res.spring_hist_index) if int(i) in wanted]
+    if not cols:
+        return lns
+    lns += "# --- NONLINEAR SPRING HISTORY (THSP): the hysteresis loop ---\n"
+    lns += "#   Springs of the elements and walls of the DOUT records. Units as SPMX\n"
+    lns += "#   KIND,     ID,  COMP,       TIME,        FORCE,        DEFORM\n"
+    for j, i in cols:
+        s = res.springs[i]
+        fs, ds = _spring_units(res, i)
+        for k in range(len(res.times)):
+            lns += "THSP, {0:>6}, {1:>6}, {2:>5}, {3:>10.4f}, {4:>12.5e}, {5:>13.6e}\n".format(
+                SPRING_KIND_NAMES[s.kind], s.owner_id, s.comp, res.times[k],
+                res.spring_hist_force[k, j] * fs, res.spring_hist_def[k, j] * ds)
+        lns += "\n"
+    return lns
 
 
 def modal_mass(res):
@@ -883,7 +992,11 @@ def FormatDynamicResults(_mdl, _histories=True):
     lns = ""
     lns += "# --- HEADER OUTPUT --- \n"
     lns += "# DATE OF ANALYSIS: " + str(res.date_analysis or "") + "\n"
-    lns += "# TYPE OF ANALYSIS: TIME HISTORY (LINEAR, NEWMARK BETA = 1/4)\n"
+    if res.nonlinear:
+        lns += "# TYPE OF ANALYSIS: TIME HISTORY (NONLINEAR SPRINGS, NEWMARK BETA = 1/4)\n"
+        lns += "# P-DELTA: {0}\n".format("on" if res.pdelta else "off")
+    else:
+        lns += "# TYPE OF ANALYSIS: TIME HISTORY (LINEAR, NEWMARK BETA = 1/4)\n"
     lns += "# MASS SOURCE: " + ", ".join(sources) + "\n"
     lns += "# MASS DIRECTIONS: " + ", ".join(dirs) + "\n"
     lns += "# TOTAL MASS ON FREE DOF (t): " + ", ".join(
@@ -897,14 +1010,19 @@ def FormatDynamicResults(_mdl, _histories=True):
             lns += "# GROUND MOTION {0}: {1}, SCALE {2:g}, PEAK {3:.4f} m/s2\n".format(
                 DIRECTION_NAMES[d], res.wave_names[d], res.wave_scales[d],
                 float(np.max(np.abs(res.ground_acc[:, d]))))
-    lns += "# DAMPING: {0} (C = {1:.6g} M + {2:.6g} K)\n".format(
-        damping, res.damping_alpha_m, res.damping_alpha_k)
+    lns += "# DAMPING: {0} (C = {1:.6g} M + {2:.6g} K{3})\n".format(
+        damping, res.damping_alpha_m, res.damping_alpha_k,
+        ", K = TANGENT STIFFNESS" if res.nonlinear and res.tangent_damping
+        else (", K = INITIAL STIFFNESS" if res.nonlinear else ""))
     lns += "# ENERGY BALANCE ERROR: {0:.3e}\n".format(res.energy_error)
     static = ""
     if res.static_load_cases:
         static = " + ".join(
             "LC {0} x {1:g}".format(lc, f) for lc, f in sorted(res.static_load_cases.items()))
-        lns += "# STATIC LOAD CASES COMBINED: " + static + "\n"
+        lns += ("# STATIC LOAD CASES ON THE STRUCTURE BEFORE THE GROUND MOTION: " if res.nonlinear
+                else "# STATIC LOAD CASES COMBINED: ") + static + "\n"
+    if res.nonlinear:
+        lns += "#   Displacements, member forces and wall shears are the change from that state\n"
     for w in res.warnings:
         lns += "# WARNING: " + w + "\n"
     lns += "\n"
@@ -918,6 +1036,9 @@ def FormatDynamicResults(_mdl, _histories=True):
         lns += "MODE,{0:>3}, {1:>12.5f}, {2:>12.5f}, {3:>12.5f}\n".format(
             i + 1, modal.periods[i], modal.frequencies[i], res.damping_ratios[i])
     lns += "\n"
+
+    if res.nonlinear and res.springs:
+        lns += _format_springs(res)
 
     lns += "# --- MAXIMUM BASE SHEAR (BSMX) ---\n"
     lns += "#   Base shear = -(sum of mass x absolute acceleration) on the free DOF\n"
@@ -982,7 +1103,9 @@ def FormatDynamicResults(_mdl, _histories=True):
         return out + "\n"
 
     lns += "# --- ELEMENT FORCE ENVELOPE (EMAX, EMIN) ---\n"
-    lns += "#   Forces of the ground motion alone. Member-end forces and the moments at\n"
+    lns += ("#   Change of the forces from the state under the static load cases. Member-end forces and the moments at\n"
+            if res.nonlinear else
+            "#   Forces of the ground motion alone. Member-end forces and the moments at\n")
     lns += "#   mid-length (Myc, Mzc), same signs as the static result (EFRC).\n"
     lns += "#   Each value is the largest (smallest) over time, not at one common time\n"
     lns += "#   ELEM," + force_names + "\n"
@@ -1087,7 +1210,12 @@ def FormatDynamicResults(_mdl, _histories=True):
                     wid, res.times[k], h[k] * 1e-3)
             lns += "\n"
 
+    if res.nonlinear and res.springs:
+        lns += _format_spring_histories(res)
+
     lns += "# --- ENERGY HISTORY (THEN) ---\n"
+    if res.nonlinear:
+        lns += "#   STRAIN: strain energy and the energy absorbed by the springs\n"
     lns += "#         TIME,        INPUT,      KINETIC,      DAMPING,       STRAIN\n"
     lns += "#          (s),         (kJ),         (kJ),         (kJ),         (kJ)\n"
     for k in range(len(res.times)):

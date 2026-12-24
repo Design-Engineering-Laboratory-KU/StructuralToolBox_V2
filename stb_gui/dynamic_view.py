@@ -18,6 +18,8 @@ MAX_GUI_FRAMES = 1500
 # Member forces of every frame are kept (for the force diagram over time) up
 # to this size; larger models show the envelope only.
 MAX_FORCE_FRAME_BYTES = 256 * 1024 * 1024
+# Hysteresis loops are sent for this many springs (the largest ductility first).
+MAX_LOOP_SPRINGS = 120
 
 # Force diagram components: name -> index of the value at the i end, at
 # mid-length (None: the two ends are joined by a straight line) and at the j end.
@@ -96,8 +98,15 @@ def dynamic_defaults(path):
         "from_file": s is not None,
         "node": None,
         "static_lc": "",
+        # Nonlinear springs (SKEL with NLEJ, NLAX, NLWW): the analysis follows them.
+        "springs": len(getattr(mdl, "nlej", None) or []) + len(getattr(mdl, "nlax", None) or [])
+                   + len(getattr(mdl, "nlww", None) or []),
+        "pdelta": False,
+        "tangent_damping": False,
     }
     if s is not None:
+        out["pdelta"] = bool(s.pdelta)
+        out["tangent_damping"] = bool(s.tangent_damping)
         for direction, fname, scale in s.waves:
             waves[direction] = {"file": fname, "scale": scale}
         out["dt"] = s.dt
@@ -117,13 +126,16 @@ def dynamic_defaults(path):
 
 def build_dynamic_view(path, waves, dt=None, duration=None, damping_type=1,
                        h1=0.05, h2=None, mode1=1, mode2=2, node=None, mass_lc="auto",
-                       static_lc=""):
+                       static_lc="", linear=False, pdelta=False, tangent_damping=False):
     """Run the time-history analysis and return a JSON-ready dict.
 
     waves: [(file, scale)] for X, Y, Z; an empty file name leaves a direction out.
     node: node id whose history is returned (default: the top of the structure).
     static_lc: static load cases added to the member forces, see
-        parse_static_load_cases.
+        parse_static_load_cases. A nonlinear analysis puts them on the
+        structure before the ground motion.
+    linear: keep the nonlinear springs elastic.
+    pdelta, tangent_damping: options of the nonlinear analysis.
     """
 
     from classes.dynamic import DampingSpec
@@ -155,6 +167,8 @@ def build_dynamic_view(path, waves, dt=None, duration=None, damping_type=1,
             out_nodes=[node_id], out_elems=[], out_walls=[], snapshot_dt=GUI_SNAPSHOT_DT,
             static_load_cases=parse_static_load_cases(static_lc),
             snapshot_forces=MAX_FORCE_FRAME_BYTES,
+            nonlinear=False if linear else None,
+            pdelta=bool(pdelta), tangent_damping=bool(tangent_damping),
         )
     except (StbParseError, StbSolveError) as ex:
         raise ValueError(str(ex))
@@ -193,7 +207,8 @@ def build_dynamic_view(path, waves, dt=None, duration=None, damping_type=1,
         })
 
     key = repr((full, sorted(wave_args.items()), dt, duration, damping_type, h1, h2,
-                mode1, mode2, node_id, mass_lc, static_lc, os.path.getmtime(full)))
+                mode1, mode2, node_id, mass_lc, static_lc, linear, pdelta, tangent_damping,
+                os.path.getmtime(full)))
     _LAST["key"] = key
     _LAST["text"] = format_dynamic_results(mdl)
     _LAST["forces"] = force_frames
@@ -211,9 +226,58 @@ def build_dynamic_view(path, waves, dt=None, duration=None, damping_type=1,
             "static_kn": None if res.wall_static is None else float(res.wall_static[k]) * 1e-3,
         })
 
+    springs = []
+    spring_hist = None
+    if res.nonlinear and res.springs:
+        from stb_gui.pushover_view import spring_list
+
+        def frame_of(step):
+            # The first frame at or after the time of the event.
+            return int(min(np.searchsorted(frame_times, res.times[step] - 1.0e-9),
+                           len(frame_times) - 1))
+
+        springs = spring_list(mdl, res, index, frame_of)
+        first = {}
+        for step, i, seg in res.events:
+            first.setdefault(i, float(res.times[step]))
+        for i, sp_ in enumerate(springs):
+            fs, ds = 1.0e-3, sp_["def_scale"]
+            sp_.update({
+                "fmax": float(res.spring_max_force[i]) * fs,
+                "fmin": float(res.spring_min_force[i]) * fs,
+                "dmax": float(res.spring_max_def[i]) * ds,
+                "dmin": float(res.spring_min_def[i]) * ds,
+                "ductility": float(res.spring_ductility[i]),
+                "cumulative": float(res.spring_cum[i]) * ds,
+                "final": float(res.spring_final_def[i]) * ds,
+                "point": int(res.spring_segment[i]),
+                "yield_time": first.get(i),
+                "hist": None,
+            })
+        # Hysteresis loops: of the springs that worked hardest, if there are many.
+        cols = list(range(len(res.spring_hist_index)))
+        cols.sort(key=lambda j: -res.spring_ductility[int(res.spring_hist_index[j])])
+        cols = sorted(cols[:MAX_LOOP_SPRINGS])
+        if cols:
+            scale_d = np.array([springs[int(res.spring_hist_index[j])]["def_scale"] for j in cols])
+            spring_hist = {
+                # float32, (steps + 1, springs): deformation [rad, mm] and force [kNm, kN]
+                "def_b64": _b64(res.spring_hist_def[:, cols] * scale_d[None, :]),
+                "force_b64": _b64(res.spring_hist_force[:, cols] * 1.0e-3),
+                "count": len(cols),
+            }
+            for n, j in enumerate(cols):
+                springs[int(res.spring_hist_index[j])]["hist"] = n
+
     return {
         "path": model_display_path(full),
         "key": key,
+        "nonlinear": bool(res.nonlinear),
+        "pdelta": bool(res.pdelta),
+        "tangent_damping": bool(res.tangent_damping),
+        "springs": springs,
+        "spring_hist": spring_hist,
+        "cut_steps": int(res.cut_steps),
         "directions": dirs,
         "warnings": list(res.warnings),
         "dt": res.dt,

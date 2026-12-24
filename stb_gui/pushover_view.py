@@ -36,6 +36,56 @@ def _cases_text(cases):
                     for lc, f in sorted(cases.items()))
 
 
+def spring_list(mdl, res, index, event_step=int):
+    """The nonlinear springs of a result, with where to draw each of them
+    (node indices and weights) and when it passed the points of its skeleton.
+    event_step turns the step of an event into the frame shown for it.
+    """
+
+    from classes.nlsystem import SPRING_AXIAL, SPRING_EJNT, SPRING_KIND_NAMES, SPRING_WALL
+
+    elems = {e.id: e for e in mdl.elms}
+    # Where each spring is drawn: node indices and weights.
+    panels = {}
+    for panel in getattr(mdl, "wshears", None) or []:
+        panels.setdefault(panel.wall_id, []).append(panel)
+    seen_panels = {}
+    events = {}
+    for step, i, seg in res.events:
+        events.setdefault(i, []).append([event_step(step), int(seg)])
+    springs = []
+    for i, s in enumerate(res.springs):
+        if s.kind == SPRING_WALL:
+            k = seen_panels.get(s.owner_id, 0)
+            seen_panels[s.owner_id] = k + 1
+            corners = panels[s.owner_id][k].nodes()
+            at = [[index[n.id], 0.25] for n in corners]
+            unit, scale = "kN", 1.0e3
+        else:
+            e = elems[s.owner_id]
+            a, b = index[e.n0.id], index[e.n1.id]
+            if s.kind == SPRING_AXIAL:
+                at = [[a, 0.5], [b, 0.5]]
+                unit, scale = "kN", 1.0e3
+            else:
+                near = HINGE_OFFSET
+                at = [[a, 1.0 - near], [b, near]] if s.comp.endswith("i") else [[a, near], [b, 1.0 - near]]
+                unit, scale = "kNm", 1.0
+        springs.append({
+            "kind": SPRING_KIND_NAMES[s.kind],
+            "id": s.owner_id,
+            "comp": s.comp,
+            "wall": getattr(s, "wall_id", None),
+            "at": at,
+            "events": events.get(i, []),
+            "force_unit": unit,
+            "def_unit": "rad" if s.kind == SPRING_EJNT else "mm",
+            "def_scale": scale,
+            "yield_force": float(s.state.curve.f[0]) * 1.0e-3,
+        })
+    return springs
+
+
 def pushover_defaults(path):
     """Settings written in the model file (PUSH, PSTA, PLAT), for the form."""
 
@@ -118,44 +168,7 @@ def build_pushover_view(path, static_lc="", lateral_lc="", control=1, target=Non
     _LAST["model"] = mdl
     _LAST["forces"] = res.elem_forces
 
-    # Where each spring is drawn: node indices and weights.
-    panels = {}
-    for panel in getattr(mdl, "wshears", None) or []:
-        panels.setdefault(panel.wall_id, []).append(panel)
-    seen_panels = {}
-    events = {}
-    for step, i, seg in res.events:
-        events.setdefault(i, []).append([int(step), int(seg)])
-    springs = []
-    for i, s in enumerate(res.springs):
-        if s.kind == SPRING_WALL:
-            k = seen_panels.get(s.owner_id, 0)
-            seen_panels[s.owner_id] = k + 1
-            corners = panels[s.owner_id][k].nodes()
-            at = [[index[n.id], 0.25] for n in corners]
-            unit, scale = "kN", 1.0e3
-        else:
-            e = elems[s.owner_id]
-            a, b = index[e.n0.id], index[e.n1.id]
-            if s.kind == SPRING_AXIAL:
-                at = [[a, 0.5], [b, 0.5]]
-                unit, scale = "kN", 1.0e3
-            else:
-                near = HINGE_OFFSET
-                at = [[a, 1.0 - near], [b, near]] if s.comp.endswith("i") else [[a, near], [b, 1.0 - near]]
-                unit, scale = "kNm", 1.0
-        springs.append({
-            "kind": SPRING_KIND_NAMES[s.kind],
-            "id": s.owner_id,
-            "comp": s.comp,
-            "wall": getattr(s, "wall_id", None),
-            "at": at,
-            "events": events.get(i, []),
-            "force_unit": unit,
-            "def_unit": "rad" if s.kind == SPRING_EJNT else "mm",
-            "def_scale": scale,
-            "yield_force": float(s.state.curve.f[0]) * 1.0e-3,
-        })
+    springs = spring_list(mdl, res, index)
 
     forces = res.elem_forces.astype(np.float64) * 1.0e-3
     rel = forces - forces[:1]

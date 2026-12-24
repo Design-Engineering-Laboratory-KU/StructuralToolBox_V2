@@ -73,6 +73,8 @@ stb dynamic data/building_4f_x4y2.dat --wave x=data/sample_wave.acc --damping 0.
 
 # Pushover analysis: load increments with plastic hinges, nonlinear braces and walls
 stb pushover data/sample_pushover.dat -o tests/_tmp_out/sample_pushover.psh
+# nonlinear time history: the same command, when the model has nonlinear springs (SKEL, NLEJ, NLAX, NLWW)
+stb dynamic data/sample_pushover.dat -o tests/_tmp_out/sample_pushover.dyn
 
 # Parse input only (no solve)
 stb validate data/input01.dat -v
@@ -101,6 +103,8 @@ stb version
 Open http://127.0.0.1:8765/ — drag to orbit, scroll to zoom. Main bar: model, **Solve**, **Results** (forces, LC, deformation), **Options** (load arrow / label sizes; settings persist).
 
 **Response…** (応答…) runs the time-history response analysis (`stb dynamic`) on the open model: give the ground motion file (`.acc`) per direction, the damping and the time step in a pane over the view, and it shows the maximum base shear, the history chart of a node, the base shear and the ground acceleration, and plays the deformed shape in the main view in real time (or slower or faster). The member-force diagram (N, Qy, Qz, My, Mz) can be drawn on the model as the envelope over time or at the current time, with the static forces of chosen load cases added, and the shear of the rated walls (`WWLL`) is listed. Settings written in the model file (`WAVE`, `DAMP`, `DYNA`, `DOUT`, `DSTA`) are filled in; see [docs/input_format.md](docs/input_format.md#time-history-analysis-stb-dynamic).
+
+When the model has nonlinear springs (`SKEL` with `NLEJ`, `NLAX`, `NLWW`), **Response…** runs the nonlinear (elasto-plastic) time-history analysis: the static load cases are put on first, the springs follow their hysteresis rule (slip, bilinear, Takeda type), and the pane adds the options (keep elastic, P-Δ, tangent-stiffness damping), the table of the springs (ductility, time of yielding, largest force and deformation, cumulative and residual deformation) and their hysteresis loops in the chart, while the main view marks the yielded springs as the motion plays.
 
 **Pushover…** (増分…) runs the static elasto-plastic analysis by load increments (`stb pushover`) on the open model: choose the load cases put on first and the ones to increase, load or displacement control, the target, the number of steps and the P-Δ effect in a pane over the view. It shows the load factor – displacement curve (and storey shear – drift per level) with the steps at which springs yield, the table of the springs at the chosen step (force, deformation, ductility) and the yielding order, while the main view shows the deformed shape of the step, the yielded springs as dots coloured by the break point reached, and optionally the member-force diagram. It needs the nonlinear springs in the model file (`SKEL` with `NLEJ`, `NLAX` or `NLWW`); `data/sample_pushover.dat` is a small example. See [docs/input_format.md](docs/input_format.md#pushover-analysis-stb-pushover).
 

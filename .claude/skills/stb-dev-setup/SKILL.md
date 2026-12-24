@@ -31,6 +31,7 @@ Windows は `py -3 -m venv .venv` と `.\.venv\Scripts\pip`。
 .venv/bin/stb modal data/building_4f_x4y2.dat -o tests/_tmp_out/b.eig -n 6
 .venv/bin/stb dynamic data/building_4f_x4y2.dat --wave x=data/sample_wave.acc --damping 0.05 -o tests/_tmp_out/b.dyn
 .venv/bin/stb pushover data/sample_pushover.dat -o tests/_tmp_out/p.psh
+.venv/bin/stb dynamic data/sample_pushover.dat -o tests/_tmp_out/p.dyn   # 非線形ばねがあると弾塑性（--linear で弾性）
 .venv/bin/stb report data/practice_wood_single_story.project.json -o tests/_tmp_out/book.pdf -v
 .venv/bin/stb wallcalc data/sample_wall_quantity_2f.project.json -o tests/_tmp_out/wq.html -v
 .venv/bin/stb loads seismic|wind|combinations …                               # --help で確認

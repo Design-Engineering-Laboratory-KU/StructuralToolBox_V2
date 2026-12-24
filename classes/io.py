@@ -165,12 +165,16 @@ def _dynamic_settings_lines(dyna):
         return fmt.format("" if value is None else value)
 
     lns = ""
-    if dyna.dt is not None or dyna.duration is not None or dyna.snapshot_dt is not None:
+    if dyna.dt is not None or dyna.duration is not None or dyna.snapshot_dt is not None \
+            or dyna.pdelta is not None or dyna.tangent_damping is not None:
         lns += "# --- TIME HISTORY SETTINGS(DYNA) ---\n"
-        lns += "# DYNA,       DT,     TEND,     SNAP\n"
+        lns += "#   PDELTA, KDAMP (nonlinear analysis): 1=P-DELTA EFFECT, 1=DAMPING FOLLOWS THE TANGENT STIFFNESS\n"
+        lns += "# DYNA,       DT,     TEND,     SNAP, PDELTA,  KDAMP\n"
         lns += "#            (s)       (s)       (s)\n"
         lns += ", ".join(["DYNA"] + [num(v, "{0:>8}") for v in
-                                    (dyna.dt, dyna.duration, dyna.snapshot_dt)]) + "\n\n"
+                                    (dyna.dt, dyna.duration, dyna.snapshot_dt)]
+                         + ["{0:>6}".format("" if v is None else int(v))
+                            for v in (dyna.pdelta, dyna.tangent_damping)]) + "\n\n"
     if dyna.damping is not None:
         d = dyna.damping
         lns += "# --- DAMPING(DAMP) ---\n"
@@ -544,6 +548,13 @@ def ReadLines(_lns):
             for name, value in (("DT", dyna.dt), ("TEND", dyna.duration), ("SNAP", dyna.snapshot_dt)):
                 if value is not None and not value > 0.0:
                     raise ValueError("DYNA {0} must be positive".format(name))
+            # Nonlinear analysis only: P-Delta effect, tangent-stiffness damping.
+            for name, at in (("PDELTA", 4), ("KDAMP", 5)):
+                value = _opt_float(items, at)
+                if value is not None and value not in (0.0, 1.0):
+                    raise ValueError("DYNA {0} must be 0 or 1".format(name))
+                if value is not None:
+                    setattr(dyna, "pdelta" if at == 4 else "tangent_damping", bool(value))
 
         elif key == "DAMP":
 
