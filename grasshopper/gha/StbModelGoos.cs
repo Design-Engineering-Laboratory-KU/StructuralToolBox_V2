@@ -374,6 +374,21 @@ namespace StbGrasshopper
             return true;
         }
 
+        // Fallback for an input with item access. On a list input that is empty
+        // (an optional input left unconnected, e.g. the elements of a shell-only
+        // model) GetData throws, which must read as "no data".
+        private static bool TryGetSingle<T>(IGH_DataAccess da, int index, ref T value)
+        {
+            try
+            {
+                return da.GetData(index, ref value);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         public static List<StbElementModel> GetElements(IGH_DataAccess da, int index)
         {
             var values = new List<StbElementModel>();
@@ -392,7 +407,7 @@ namespace StbGrasshopper
             }
 
             StbElementGoo single = null;
-            if (da.GetData(index, ref single) && single?.Value != null)
+            if (TryGetSingle(da, index, ref single) && single?.Value != null)
             {
                 values.Add(single.Value);
             }
@@ -418,7 +433,7 @@ namespace StbGrasshopper
             }
 
             StbSupportGoo single = null;
-            if (da.GetData(index, ref single) && single?.Value != null)
+            if (TryGetSingle(da, index, ref single) && single?.Value != null)
             {
                 values.Add(single.Value);
             }
@@ -501,7 +516,7 @@ namespace StbGrasshopper
             }
 
             StbLoadGoo single = null;
-            if (da.GetData(index, ref single) && single?.Value != null)
+            if (TryGetSingle(da, index, ref single) && single?.Value != null)
             {
                 values.Add(single.Value);
             }

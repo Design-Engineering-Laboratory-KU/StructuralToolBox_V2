@@ -15,9 +15,17 @@ The GUI editor, `stb solve`, and `stb validate` all use the same parser (`ReadLi
 - **Use explicit load keywords** — see [Loads](#loads) below.
 - Define materials and sections before elements that reference them; define nodes before elements.
 
-### Not supported: `LOAD`
+### Unknown record names
 
-The keyword **`LOAD` is not read**. It does not mean “point, line, or area” and is intentionally unsupported.
+A line whose first column is not one of the record names of this document is
+**skipped, with a warning**: `stb solve` and `stb validate` print
+`Warning: Unknown record 'XXXX' on line N: ignored.`, and the GUI lists it
+under `[Warnings]` in the text at the lower left. The analysis still runs, so
+read the warning: a misspelt record means that its loads or members are
+missing from the model.
+
+The usual case is **`LOAD`**, which is not a record. It does not mean “point,
+line, or area”:
 
 | Intent | Use |
 |--------|-----|
@@ -25,9 +33,10 @@ The keyword **`LOAD` is not read**. It does not mean “point, line, or area” 
 | Distributed load on a member | **`ELOD`** |
 | Point load inside a member | **`EPLD`** |
 | Pressure on a panel bounded by members | **`ALOD`** |
+| Pressure on shell elements | **`SLOD`** |
 | Self-weight / gravity direction | **`GLOD`** |
 
-Old files may still contain `LOAD` lines (e.g. `data/input01.dat`); those lines are **silently ignored**. Replace them with `PLOD` if you need those point loads.
+Old files may still contain `LOAD` lines; they are skipped with the warning above. Replace them with `PLOD` if you need those point loads.
 
 ---
 
@@ -43,6 +52,9 @@ Old files may still contain `LOAD` lines (e.g. `data/input01.dat`); those lines 
 | Member loads (ELOD) | kN/m | |
 | Member point loads (EPLD) | kN | |
 | Area loads (ALOD) | kN/m² | |
+| Shell surface loads (SLOD) | kN/m² | |
+| Plate thickness (PSEC, PLAY) | mm | Converted to m |
+| Plate material moduli (PMAT) | N/mm² | Converted internally to N/m² |
 | Gravity (GLOD) | m/s² | Components gx, gy, gz |
 | Nodal mass (NMAS) | t | 1 t = 1000 kg; eigenvalue analysis only |
 | EJNT spring values | kNm/rad | Optional; blank = default rigid offsets |
@@ -266,6 +278,138 @@ Each DOF: **`0` = free**, **`1` = fixed**.
 
 ---
 
+## Shell elements (plates, walls, slabs)
+
+Flat shell elements carry in-plane forces and plate bending at the same time.
+They are meant for concrete slabs, walls and shells, steel plate structures and
+CLT panels. The analysis is linear elastic. **This tool does not mesh**: the
+elements are given in the input, normally written out from a Grasshopper mesh.
+
+| Record | Content |
+|--------|---------|
+| `PSEC` | plate section: thickness and material |
+| `PMAT` | orthotropic plate material (timber) |
+| `PLAY` | layers of a laminated section (CLT) |
+| `SHEL` | element: 3 or 4 nodes and a plate section |
+| `SLOD` | surface load ([Loads](#loads)) |
+
+A shell node has the same six degrees of freedom as a frame node, so members
+and shells that share a node are connected without anything else.
+
+### `PSEC` — plate section
+
+```
+PSEC, ID, NAME, MTYPE, MAT, T, THETA
+```
+
+| Field | Unit | Description |
+|-------|------|-------------|
+| MTYPE | — | `0` = isotropic, from a `MATE` record · `1` = orthotropic, from a `PMAT` record · `2` = layers given by `PLAY` records (leave MAT and T blank) |
+| MAT | — | `MATE` id (MTYPE 0) or `PMAT` id (MTYPE 1) |
+| T | mm | Thickness |
+| THETA | deg | Angle of the section x axis from the projected global X axis, about the normal (see local axes under `SHEL`). Default 0 |
+
+- **Isotropic (MTYPE 0)**: Poisson's ratio is taken as ν = E / 2G − 1 from the
+  `MATE` record and must lie between 0 and 0.5. Steel (205000, 79000) gives
+  0.30, concrete with G = E / 2.4 gives 0.20. A timber `MATE` record
+  (E / G ≈ 15) is rejected: use `PMAT`.
+- The weight per area is thickness × `Gamma` of the material. It is applied by
+  `GLOD`, and so it also becomes mass in the eigenvalue and time-history
+  analyses.
+
+### `PMAT` — orthotropic plate material
+
+```
+PMAT, ID, NAME, EX, EY, GXY, NUXY, GXZ, GYZ, GAMMA
+```
+
+| Field | Unit | Description |
+|-------|------|-------------|
+| EX, EY | N/mm² | Young's modulus along the main axis (grain) and across it |
+| GXY | N/mm² | In-plane shear modulus |
+| NUXY | — | Poisson's ratio (strain in Y from stress in X); 0 is usual for timber boards |
+| GXZ, GYZ | N/mm² | Transverse shear moduli. For a timber layer GYZ is the rolling shear modulus |
+| GAMMA | kN/m³ | Unit weight (optional, default 0) |
+
+`PMAT` ids are separate from `MATE` ids.
+
+### `PLAY` — layer of a laminated plate section
+
+```
+PLAY, PSEC, NO, T, MTYPE, MAT, ANGLE
+```
+
+| Field | Unit | Description |
+|-------|------|-------------|
+| PSEC | — | Plate section (its MTYPE must be `2`) |
+| NO | — | Layer number. `1` is the bottom layer (local −z side); the others follow upward |
+| T | mm | Layer thickness |
+| MTYPE, MAT | — | Material of the layer: `0` + `MATE` id, or `1` + `PMAT` id |
+| ANGLE | deg | Main axis of the layer, measured from the section x axis. Default 0 |
+
+The section stiffness is computed from the layers: membrane (A), bending (D),
+their coupling (B, zero for a symmetric lay-up) and transverse shear (S). The
+shear stiffness follows from the shear stress distribution of each direction
+(equilibrium with the bending stresses), so a soft cross layer of CLT lowers it
+as it should. A 5-layer CLT panel, 30 mm each, outer layers along the section x
+axis:
+
+```
+PMAT,  1, CLT_L, 6000, 200, 400, 0.0, 400, 40, 4.0
+PSEC,  2, CLT150, 2, , , 0.0
+PLAY,  2, 1, 30.0, 1, 1,  0.0
+PLAY,  2, 2, 30.0, 1, 1, 90.0
+PLAY,  2, 3, 30.0, 1, 1,  0.0
+PLAY,  2, 4, 30.0, 1, 1, 90.0
+PLAY,  2, 5, 30.0, 1, 1,  0.0
+```
+
+### `SHEL` — shell element
+
+```
+SHEL, ID, PSEC, N1, N2, N3, N4
+```
+
+- Four nodes make a quadrilateral, three a triangle (leave N4 blank).
+- The nodes go **around** the element. The normal (local z) follows the
+  right-hand rule of that order; the **top** face is the +z side.
+- `SHEL` ids are separate from `ELEM` ids.
+
+Local axes, used for the results and for the material directions:
+
+| Axis | Direction |
+|------|-----------|
+| z | Normal, from the node order |
+| x | Global X projected on the element plane, then turned by `THETA` of the plate section about z. Where the normal is within 1° of global X (a wall in the YZ plane), global Y is projected instead |
+| y | z × x |
+
+So a floor slab has x = global X, and a wall in the XZ plane has x = global X
+and y vertical. For a CLT wall with vertical outer layers, give `THETA = 90`.
+The GUI shows the axes with **Results → Shell local axes**.
+
+Element properties:
+
+- Membrane: the quadrilateral has incompatible modes, so one element over the
+  depth of a wall or deep beam is not too stiff in in-plane bending. The
+  triangle has constant strain and **is too stiff in in-plane bending**; use
+  quadrilaterals where that matters.
+- Bending: thick-plate (Mindlin–Reissner) theory with MITC shear interpolation,
+  usable for thin and thick plates.
+- A curved surface is modelled with flat elements. The four nodes of a
+  quadrilateral need not lie in one plane, but a strongly warped one is
+  reported by a warning; split it into two triangles.
+- Mesh size: results at the element centre converge at about the square of
+  the element size. Eight or more elements across a span is a reasonable start.
+
+Other analyses: in the eigenvalue, time-history and pushover analyses the shell
+elements take part with their elastic stiffness and their mass, also when the
+springs of the model are nonlinear. `stb solve` writes their stress resultants
+and stresses; `stb dynamic` writes the envelope of their stress resultants
+(`SMAX`, `SMIN`, and with static load cases `SSTA`, `SCMX`, `SCMN`); the
+pushover analysis writes nothing for them.
+
+---
+
 ## Loads
 
 ### `PLOD` — point load (nodal)
@@ -357,6 +501,27 @@ linearly-varying line load that reproduces the exact tributary resultant and
 its centroid. This preserves global equilibrium and support reactions exactly,
 including the member-axial pressure component. The bounding members must form a
 single closed triangular or quadrilateral loop.
+
+---
+
+### `SLOD` — surface load on shell elements
+
+```
+SLOD, LC, TRGT, ID, DIR, P
+```
+
+| Field | Unit | Description |
+|-------|------|-------------|
+| TRGT | — | `0` = one element (`SHEL` id) · `1` = all elements of a plate section (`PSEC` id) · `2` = all shell elements (leave ID blank) |
+| DIR | — | `0` = along the local z axis (normal) · `1`, `2`, `3` = global X, Y, Z per unit area of the surface · `4`, `5`, `6` = global X, Y, Z per unit area projected on the plane normal to the load |
+| P | kN/m² | Load intensity; the sign follows the axis |
+
+Examples: a floor live load of 2.0 kN/m² is `DIR 3, P -2.0`. Snow on a sloping
+roof, given per horizontal area, is `DIR 6`. Pressure on a tank wall is
+`DIR 0` (positive toward the +z side).
+
+The load is turned into nodal forces with the element shape functions. The self
+weight of the shells is not an `SLOD`: it comes from `GLOD`.
 
 ---
 
@@ -465,6 +630,9 @@ GLOD, LC, GX, GY, GZ
 ```
 
 Acceleration components in **m/s²** (e.g. `0, 0, -9.80665` for downward Z).
+
+Applies to the frame members (section area × `Gamma`) and to the shell elements
+(thickness × `Gamma`).
 
 ---
 
@@ -830,6 +998,17 @@ Result files are text, with records such as:
 
 See `examples/cantilever.out` for a full example.
 
+Shell elements add three groups (only when the model has `SHEL` records):
+
+| Tag | Content |
+|-----|---------|
+| `SFRC` | `SFRC, LC, SHEL, NX, NY, NXY, MX, MY, MXY, QX, QY`: stress resultants at the element centre in the local axes. N and Q in kN/m, M in kNm/m. `MX` is the moment that bends the x direction (stresses σx); positive = tension on the top face (+z). `QX` is the transverse shear on the face normal to x |
+| `SSTR` | `SSTR, LC, SHEL, FACE, SX, SY, TXY, S1, S2, VM, TXZ, TYZ` (N/mm²): stresses on the top face (`FACE 1`) and the bottom face (`-1`), principal stresses, von Mises stress, and the largest transverse shear stresses over the thickness |
+| `SLYR` | `SLYR, LC, SHEL, LAYER, POS, S1, S2, T12, T13, T23` (N/mm²), for layered sections only: stresses of each layer in its material axes (1 = main axis) at the top (`POS 1`) and bottom (`-1`) of the layer, and the largest transverse shear stresses in the layer. `T23` of a timber layer is the rolling shear |
+
+The values are those at the element centre. Peak values at a support or under
+a point load need a finer mesh there.
+
 Reading results from a script (`e.forces` sign convention, reactions, diaphragm shear) is described in
 `docs/project_format.md`, "解析結果をスクリプトで使う".
 
@@ -944,6 +1123,9 @@ Output (`.dyn`, `#` lines are comments):
 | `EMAX`, `EMIN` | Per element: envelope of the 12 member-end forces and the moments at mid-length (`Myc`, `Mzc`), signs as `EFRC`. Ground motion alone; each value is the largest (smallest) over time, not at one common time |
 | `ESTA` | Per element: the static forces of the load cases to combine (only with `DSTA` / `--static-lc`) |
 | `ECMX`, `ECMN` | Per element: `ESTA` + `EMAX` and `ESTA` + `EMIN` |
+| `SMAX`, `SMIN` | Per shell element (`SHEL`): envelope of the 8 stress resultants at the element centre (`NX`, `NY`, `NXY` kN/m, `MX`, `MY`, `MXY` kNm/m, `QX`, `QY` kN/m), local axes and signs as `SFRC`. Ground motion alone (nonlinear analysis: change from the state under the static loads); each value is the largest (smallest) over time, not at one common time. The shell elements stay elastic |
+| `SSTA` | Per shell element: the static resultants of the load cases to combine (only with `DSTA` / `--static-lc`) |
+| `SCMX`, `SCMN` | Per shell element: `SSTA` + `SMAX` and `SSTA` + `SMIN` |
 | `WMAX` | Per rated wall (`WWLL`): largest and smallest shear, and the shear angle \|Q\| / (K H). Ground motion alone |
 | `WCMB` | Per rated wall: static shear, and static shear + largest and + smallest (only with `DSTA` / `--static-lc`) |
 | `THBS` | History of ground acceleration and base shear |
@@ -1085,8 +1267,9 @@ the `.psh` text.
 1. `MATE`, `SECT`
 2. `NODE`
 3. `ELEM` (and optional `EJNT`)
+   - optional shell elements: `PMAT`, `PSEC`, `PLAY`, then `SHEL`
 4. `CONS`
-5. `PLOD`, `ELOD`, `EPLD`, `ALOD`, `GLOD` (and optional `LNME`, `LCMB`)
+5. `PLOD`, `ELOD`, `EPLD`, `ALOD`, `SLOD`, `GLOD` (and optional `LNME`, `LCMB`)
    - optional `NMAS` for the eigenvalue analysis
 6. Optional `AXIS`, `PLOT` (mainly for GUI)
 

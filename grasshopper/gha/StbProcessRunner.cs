@@ -111,10 +111,11 @@ namespace StbGrasshopper
                 }
 
                 var parsed = StbOutParser.ParseFile(outPath, loadCase);
-                StbDatParser.ReadGeometry(datPath, out var nodes, out var elements);
+                StbDatParser.ReadGeometry(datPath, out var nodes, out var elements, out var shells);
                 parsed.DatPath = datPath;
                 parsed.Nodes.AddRange(nodes);
                 parsed.Elements.AddRange(elements);
+                parsed.Shells.AddRange(shells);
 
                 return new StbAnalyzeResult
                 {

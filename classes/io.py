@@ -33,6 +33,14 @@ from wood_wall import (
     wwll_model_from_code, wwll_dir_from_code, wwll_layo_from_code,
 )
 import common
+import numpy as np
+from shell import (
+    PlateMaterial, PlateSection, PlateLayer, ShellElem, SLd,
+    face_stresses, layer_stresses, max_transverse_shear, principal_and_mises,
+)
+from dat_format import (
+    SECTION_HEADERS, record_line, PMAT_FMTS, PLAY_FMTS,
+)
 
 
 def _mdl_items(value):
@@ -214,6 +222,17 @@ def _dynamic_settings_lines(dyna):
     return lns
 
 
+# Start of the warning for a line whose record name is not part of the format.
+UNKNOWN_RECORD_WARNING = "Unknown record"
+
+
+def unknown_record_warnings(mdl):
+    """The input warnings about lines that were skipped for their record name."""
+
+    return [w for w in (getattr(mdl, "input_warnings", None) or [])
+            if w.startswith(UNKNOWN_RECORD_WARNING)]
+
+
 def ReadLines(_lns):
 
     nds   = []
@@ -247,6 +266,12 @@ def ReadLines(_lns):
     wshears = []
     wwelems = []
     dmem_specs = []
+    pmats_by_id = {}
+    psec_specs = []
+    play_specs = []
+    shel_specs = []
+    shel_by_id = {}
+    slds = []
     nds_by_id = {}
     elms_by_id = {}
     mats_by_id = {}
@@ -256,6 +281,7 @@ def ReadLines(_lns):
     dmem_by_id = {}
     auto_dmat_ids = set()
     input_warnings = []
+    unknown_records = {}
 
     for i in range(len(_lns)):
 
@@ -739,6 +765,52 @@ def ReadLines(_lns):
 
             alds.append(ALd(lc, px, py, pz, e1, e2, e3, e4))
         
+        elif key == "PMAT":
+
+            id = int(items[1])
+            pmat_obj = PlateMaterial(
+                id, str(items[2]).strip(),
+                float(items[3]) * 1e6, float(items[4]) * 1e6, float(items[5]) * 1e6,  # [N/mm2] -> [N/m2]
+                float(items[6]),
+                float(items[7]) * 1e6, float(items[8]) * 1e6,
+                (_opt_float(items, 9, 0.0)) * 1e3,                                    # [kN/m3] -> [N/m3]
+            )
+            _register_unique_id(pmats_by_id, id, "PMAT", pmat_obj)
+
+        elif key == "PSEC":
+
+            id = int(items[1])
+            mtype = _opt_int(items, 3, 0)
+            if mtype not in (0, 1, 2):
+                raise ValueError("PSEC {0}: MTYPE must be 0 (MATE), 1 (PMAT) or 2 (layers)".format(id))
+            psec_specs.append((id, str(items[2]).strip(), mtype, _opt_int(items, 4),
+                               _opt_float(items, 5), _opt_float(items, 6, 0.0)))
+
+        elif key == "PLAY":
+
+            sid = int(items[1])
+            mtype = _opt_int(items, 4, 0)
+            if mtype not in (0, 1):
+                raise ValueError("PLAY of PSEC {0}: MTYPE must be 0 (MATE) or 1 (PMAT)".format(sid))
+            play_specs.append((sid, int(items[2]), float(items[3]) * 1e-3, mtype,
+                               int(items[5]), _opt_float(items, 6, 0.0)))
+
+        elif key == "SHEL":
+
+            id = int(items[1])
+            nids = [int(v) for v in items[3:7] if v != "" and int(v) >= 0]
+            _register_unique_id(shel_by_id, id, "SHEL", nids)
+            shel_specs.append((id, int(items[2]), nids))
+
+        elif key == "SLOD":
+
+            lc = int(items[1])
+            target = _opt_int(items, 2, 0)
+            tid = _opt_int(items, 3)
+            if target != 2 and tid is None:
+                raise ValueError("SLOD: ID is required unless TRGT is 2 (all shells)")
+            slds.append(SLd(lc, target, tid, _opt_int(items, 4, 0), float(items[5]) * 1e3))  # [kN/m2] -> [N/m2]
+
         elif key == "GLOD":
 
             lc =   int(items[1])
@@ -811,12 +883,61 @@ def ReadLines(_lns):
                 deffac = 0
 
             plts.append(Plt(id, name, axis, type, lc, scale, deffac))
-      
+
+        elif key:
+            # Not a record of this format: the line is skipped, but said so,
+            # because a misspelt record (LOAD for PLOD) would otherwise drop
+            # loads or members without a trace.
+            unknown_records.setdefault(key, []).append(i + 1)
+
+    for key, line_nos in unknown_records.items():
+        text = UNKNOWN_RECORD_WARNING + " '{0}' on line {1}".format(key, line_nos[0])
+        if len(line_nos) > 1:
+            text += " and {0} more line(s)".format(len(line_nos) - 1)
+        text += ": ignored."
+        if key == "LOAD":
+            text += " Point loads are written with PLOD."
+        input_warnings.append(text)
+
     dmems = []
     for id, diap_id, nids in dmem_specs:
         diap = _find_by_id(diaps_by_id, diap_id, "DIAP")
         ns = [_find_by_id(nds_by_id, nid, "NODE") for nid in nids]
         dmems.append(CSTMembrane3(id, diap, ns[0], ns[1], ns[2]))
+
+    def _plate_material(mtype, mat_id, owner):
+        if mat_id is None:
+            raise ValueError("{0}: MAT is required".format(owner))
+        if mtype == 1:
+            return _find_by_id(pmats_by_id, mat_id, "PMAT")
+        return _find_by_id(mats_by_id, mat_id, "MATE")
+
+    psecs = []
+    psecs_by_id = {}
+    for id, name, mtype, mat_id, t_mm, theta in psec_specs:
+        mat = None if mtype == 2 else _plate_material(mtype, mat_id, "PSEC {0}".format(id))
+        psec = PlateSection(id, name, mtype, mat, None if t_mm is None else t_mm * 1e-3, theta)
+        _register_unique_id(psecs_by_id, id, "PSEC", psec)
+        psecs.append(psec)
+    for sid, no, t, mtype, mat_id, angle in play_specs:
+        psec = _find_by_id(psecs_by_id, sid, "PSEC")
+        if not psec.is_layered:
+            raise ValueError("PLAY: PSEC {0} is not layered (MTYPE must be 2)".format(sid))
+        psec.add_layer(PlateLayer(no, t, mtype, _plate_material(mtype, mat_id, "PLAY of PSEC {0}".format(sid)), angle))
+    for psec in psecs:
+        psec.finalize()
+    shells = []
+    for id, sid, nids in shel_specs:
+        if len(nids) not in (3, 4):
+            raise ValueError("SHEL {0}: needs 3 or 4 nodes".format(id))
+        shells.append(ShellElem(
+            id, _find_by_id(psecs_by_id, sid, "PSEC"),
+            [_find_by_id(nds_by_id, nid, "NODE") for nid in nids]))
+    for sl in slds:
+        if sl.target == 0 and sl.tid not in shel_by_id:
+            raise ValueError("SLOD: SHEL id not found: {0}".format(sl.tid))
+        if sl.target == 1 and sl.tid not in psecs_by_id:
+            raise ValueError("SLOD: PSEC id not found: {0}".format(sl.tid))
 
     input_warnings.extend(collect_diaphragm_input_warnings(diaps, dopns, dcons))
     dregs, dreg_warnings = ensure_diaphragm_dregs(diaps, dregs, dmems)
@@ -852,9 +973,18 @@ def ReadLines(_lns):
         nds, elms, ejnts, mats, secs, cons, lds, elds, alds, glds,
         lcases, lcmbs, axes, plts, date_input,
         dmats, diaps, dregs, dopns, dmems, dcons, dloads, wwalls, wshears,
-        input_warnings
+        input_warnings,
+        list(pmats_by_id.values()), psecs, shells, slds
     )
     mdl.wwelems = wwelems
+    if shells:
+        for b in mdl.ShellBatches():
+            warped = b.warped()
+            if warped:
+                mdl.input_warnings.append(
+                    "SHEL {0}{1}: the four nodes are far from one plane; split into triangles "
+                    "for a better result.".format(
+                        ", ".join(str(i) for i in warped[:10]), " ..." if len(warped) > 10 else ""))
     for nm in nmass:
         nm.FindNd(mdl.nodes_by_id)
     mdl.nmass = nmass
@@ -991,6 +1121,37 @@ def RegisterInputData(_mdl: Mdl):
         lns += e.OutputElmInfo()
     lns += "\n"
 
+    ## plates and shell elements (written only when the model has them)
+    pmats = sorted(_mdl_items(getattr(_mdl, "pmats", None)), key=lambda m: m.id)
+    psecs = sorted(_mdl_items(getattr(_mdl, "psecs", None)), key=lambda s: s.id)
+    shells = sorted(_mdl_items(getattr(_mdl, "shells", None)), key=lambda s: s.id)
+    if pmats:
+        lns += "\n".join(SECTION_HEADERS["PMAT"]) + "\n"
+        for m in pmats:
+            lns += record_line("PMAT", PMAT_FMTS, [
+                m.id, m.name, m.Ex * 1e-6, m.Ey * 1e-6, m.Gxy * 1e-6, m.nuxy,
+                m.Gxz * 1e-6, m.Gyz * 1e-6, m.gamma * 1e-3]) + "\n"
+        lns += "\n"
+    if psecs:
+        lns += "\n".join(SECTION_HEADERS["PSEC"]) + "\n"
+        for s in psecs:
+            lns += s.OutputPSecInfo()
+        lns += "\n"
+        if any(s.is_layered for s in psecs):
+            lns += "\n".join(SECTION_HEADERS["PLAY"]) + "\n"
+            for s in psecs:
+                if not s.is_layered:
+                    continue
+                for l in s.layers:
+                    lns += record_line("PLAY", PLAY_FMTS, [
+                        s.id, l.no, l.t * 1e3, l.mtype, l.mat.id, l.angle]) + "\n"
+            lns += "\n"
+    if shells:
+        lns += "\n".join(SECTION_HEADERS["SHEL"]) + "\n"
+        for s in shells:
+            lns += s.OutputShelInfo()
+        lns += "\n"
+
     ## diaphragms and membrane elements
     lns += "# --- DIAPHRAGM REGION(DIAP) ---\n"
     lns += "#         ID,       NAME,  TYPE,  SRC, MAG/ID,      T, THETA,      RA, HMAX\n"
@@ -1090,6 +1251,14 @@ def RegisterInputData(_mdl: Mdl):
     for l in lcmbs:
         lns += l.OutputLcmbInfo()
     lns += "\n"
+
+    ## shell surface loads
+    slds = [l for l in _mdl_items(getattr(_mdl, "slds", None)) if not l.combi]
+    if slds:
+        lns += "\n".join(SECTION_HEADERS["SLOD"]) + "\n"
+        for l in slds:
+            lns += l.OutputSLdInfo()
+        lns += "\n"
 
     ## load
     lns += "# --- POINT LOAD(PLOD) ---\n"
@@ -1386,6 +1555,67 @@ def RegisterResultData(_mdl: Mdl):
                     "{:10.3e}".format(mforce[2] * 1e-3),
                 ]
                 lns += ','.join(props) + "\n"
+        lns += "\n"
+
+    lns += _shell_result_lines(_mdl, lcs, model_lcs)
+
+    return lns
+
+
+def _shell_result_lines(_mdl, lcs, model_lcs):
+    """Stress resultants and stresses of the shell elements, at the centre."""
+
+    shells = sorted(
+        [s for s in _mdl_items(getattr(_mdl, "shells", None)) if s.forces is not None],
+        key=lambda s: s.id)
+    if not shells:
+        return ""
+
+    def row(tag, heads, values):
+        return ",".join([tag] + ["{: >6}".format(h) for h in heads]
+                        + ["{:11.4e}".format(v) for v in values]) + "\n"
+
+    lns = "# --- SHELL STRESS RESULTANT (SFRC) ---\n"
+    lns += "#   At the element centre, in the local axes (x: projected global X turned by THETA, z: normal).\n"
+    lns += "#   M > 0: tension on the top face (local +z).\n"
+    lns += "#        LC,  SHEL,         NX,         NY,        NXY,         MX,         MY,        MXY,         QX,         QY\n"
+    lns += "#                       (kN/m)     (kN/m)     (kN/m)    (kNm/m)    (kNm/m)    (kNm/m)     (kN/m)     (kN/m)\n"
+    for lc in lcs:
+        clc = model_lcs.index(lc)
+        for s in shells:
+            lns += row("SFRC", [lc, s.id], s.forces[:, clc] * 1e-3)
+    lns += "\n"
+
+    lns += "# --- SHELL STRESS (SSTR) ---\n"
+    lns += "#   FACE: 1 = top (local +z), -1 = bottom. S1, S2: principal stresses, VM: von Mises.\n"
+    lns += "#   TXZ, TYZ: largest transverse shear stress over the thickness.\n"
+    lns += "#        LC,  SHEL,  FACE,         SX,         SY,        TXY,         S1,         S2,         VM,        TXZ,        TYZ\n"
+    lns += "#                                (N/mm2)    (N/mm2)    (N/mm2)    (N/mm2)    (N/mm2)    (N/mm2)    (N/mm2)    (N/mm2)\n"
+    for lc in lcs:
+        clc = model_lcs.index(lc)
+        for s in shells:
+            bottom, top = face_stresses(s.psec, s.strains[:, clc:clc + 1])
+            tau = max_transverse_shear(s.psec, s.forces[:, clc:clc + 1])[:, 0]
+            for face, sig in ((1, top[:, 0]), (-1, bottom[:, 0])):
+                s1, s2, vm = principal_and_mises(sig)
+                lns += row("SSTR", [lc, s.id, face],
+                           np.array([sig[0], sig[1], sig[2], s1, s2, vm, tau[0], tau[1]]) * 1e-6)
+    lns += "\n"
+
+    layered = [s for s in shells if s.psec.is_layered]
+    if layered:
+        lns += "# --- SHELL LAYER STRESS (SLYR) ---\n"
+        lns += "#   In the material axes of the layer (1: main axis, 2: across). POS: 1 = top of the layer, -1 = bottom.\n"
+        lns += "#   T13, T23: largest transverse shear stress in the layer (T23: rolling shear of timber).\n"
+        lns += "#        LC,  SHEL, LAYER,   POS,         S1,         S2,        T12,        T13,        T23\n"
+        lns += "#                                       (N/mm2)    (N/mm2)    (N/mm2)    (N/mm2)    (N/mm2)\n"
+        for lc in lcs:
+            clc = model_lcs.index(lc)
+            for s in layered:
+                for lay in layer_stresses(s.psec, s.strains[:, clc:clc + 1], s.forces[:, clc:clc + 1]):
+                    for pos, sig in ((1, lay["top"][:, 0]), (-1, lay["bottom"][:, 0])):
+                        lns += row("SLYR", [lc, s.id, lay["no"], pos],
+                                   np.array([sig[0], sig[1], sig[2], lay["t13"][0], lay["t23"][0]]) * 1e-6)
         lns += "\n"
 
     return lns

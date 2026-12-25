@@ -77,6 +77,7 @@ flowchart LR
 | `pushover.py`, `nlspring.py`, `nlsystem.py` | 荷重増分解析（静的弾塑性、P-Δ）、非線形ばねの骨格曲線・履歴則（スリップ、バイリニア、武田型）、増分解析と時刻歴で共用するばねの組み込み |
 | `nldynamic.py` | 弾塑性の時刻歴応答解析（Newmark-β 法の各ステップで Newton 反復） |
 | `nd.py` | 節点 |
+| `shell.py` | シェル要素（四角形・三角形、膜＋板曲げ）、板断面（等方・直交異方・積層）、面荷重。理論は [`shell_element_theory.md`](shell_element_theory.md) |
 | `elm.py` | 梁・柱などの1D部材（要素剛性は [`element_stiffness_matrix.md`](element_stiffness_matrix.md)） |
 | `mat.py` | 材料 |
 | `sec.py` | 断面 |

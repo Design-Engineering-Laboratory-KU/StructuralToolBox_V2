@@ -45,8 +45,9 @@ dotnet build grasshopper/gha/StbGrasshopper.csproj -c Release     # → bin/Rele
 ## `.dat` との対応（形式を変えたら両方直す）
 
 - 書く側 `STB Assemble Model`: `EJNT` / `PLOD` / `ELOD` / `EPLD` / `ALOD` / `GLOD` / `LCMB`。ID は自動採番、重なった節点は統合。
+- シェル: `STb Shell`（メッシュ 1 面 = `SHEL` 1 要素、等方の `PSEC` だけ）→ `STB Assemble Model` の最後の入力 `STb Shell`。`STb Shell Load` は `SLOD`。結果は `STb Shell Results`（`.out` の `SFRC` / `SSTR` と `.dat` の `NODE` / `SHEL` を読む）。コードは `StbShellTypes.cs`, `StbShellComponents.cs`。`PMAT` / `PLAY`（CLT）は Grasshopper からは作れず、`.dat` に直接書く。
 - 読む側 `STb Assembly from file`: `MATE` / `SECT` / `NODE` / `ELEM` / `EJNT` / `CONS` / `PLOD` / `ELOD` / `EPLD` / `ALOD` / `GLOD` / `LCMB`。その他（`LNME`, `DIAP` など）は remark に出すだけだが、解析は元のファイルで行うので欠落しない。
-- 結果: `NDSP`, `REAC`, `EFRC`, `EWLD`, `SPRP`。断面力図と応力は `.out` に `EWLD` があるとき、部分荷重・点荷重でも正確。
+- 結果: `NDSP`, `REAC`, `EFRC`, `EWLD`, `SPRP`, `SFRC`, `SSTR`。断面力図と応力は `.out` に `EWLD` があるとき、部分荷重・点荷重でも正確。
 - Python 側のパーサは `grasshopper/stb_out_parser.py`、スクリプト版は `grasshopper/stb_analyze_script.py`。
 
 形式そのものは `stb-dat-format`。

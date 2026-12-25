@@ -6,6 +6,7 @@ description: Structural Toolbox の解析コア（classes/elm.py, mdl.py, solve.
 # 解析コアの理論（要素剛性）
 
 正本: `docs/element_stiffness_matrix.md`（式はここを読む）
+理論マニュアル（式の全体、縮約、座標変換、数値例）: `docs/stiffness_matrix_theory.md` / `.pdf`（`docs/build_modal_theory_pdf.py` で作る）
 数式を表示して読むとき: `python3 docs/build_stiffness_doc_html.py` → `docs/element_stiffness_matrix.html`（Git 対象外）
 
 ## どの関数が使われているか
@@ -43,4 +44,5 @@ description: Structural Toolbox の解析コア（classes/elm.py, mdl.py, solve.
 - 極限で確かめる: バネなしで Bernoulli-Euler（せん断なし）に一致、λ = 0 でピン、一端ピンの等分布荷重で 5wL/8・3wL/8・wL²/8。
 - 回帰: `tests/test_golden_results.py`（`tests/golden/*.npz`）、`tests/test_ejnt_release.py`、`tests/test_elod_partial.py`、`tests/test_epld.py`、`tests/test_engine.py`。
 - 帳票や検定のための分岐をここに入れない → `stb-overview`。
+- シェル要素（`SHEL`）は別ファイル `classes/shell.py`（四角形：非適合モードの膜 + MITC4、三角形：定ひずみ膜 + MITC3、ドリリングはペナルティ、積層断面の A・B・D・S）。式と検証値は `docs/shell_element_theory.md`、テストは `tests/test_shell.py`。要素の定数（`DRILL_FACTOR`, `TRI_SHEAR_ALPHA`）を変えたら、マニュアル 8 章の表を取り直す。
 - 式や既定値を変えたら `docs/element_stiffness_matrix.md` も直す。

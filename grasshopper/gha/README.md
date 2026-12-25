@@ -13,15 +13,15 @@ groups appear in workflow order. Items after `/` sit on the lower row of the gro
 
 | Group | Components |
 |---|---|
-| `00.Param` | Load / Mat / Section / Model / Elem / Support Containers |
+| `00.Param` | Load / Mat / Section / Model / Elem / Support Containers (the `STb Shell` parameter is hidden) |
 | `01.Mat` | STb Mat |
 | `02.Sec` | STb Section |
 | `03.Support` | STb Support |
-| `04.Load` | Point / Line / Area / Area from Mesh / Gravity Load, then STb Load Combination, then STB Area Tributary |
-| `05.Elem` | STb Element / STb Joint / STb Grid Frame |
+| `04.Load` | Point / Line / Area / Area from Mesh / Gravity Load, then STb Load Combination, then STB Area Tributary, STb Shell Load |
+| `05.Elem` | STb Element / STb Joint / STb Grid Frame, STb Shell |
 | `06.Assemble` | STB Assemble Model / STb Assembly from file, STB DAT Nodes, STB DAT Beams |
 | `07.Analyze` | STb Analyze / STb Analyze from file |
-| `08.Post` | Displacements, Reactions, Forces / Deformed Shape, Force Diagram, Stress |
+| `08.Post` | Displacements, Reactions, Forces / Deformed Shape, Force Diagram, Stress, STb Shell Results |
 | `99.Info` | STB Load Cases, View Support Condition, View Load, View Section, View Local Axis / Info Element, Info Material, Info Section, Info Load, Info Support, Info Model, Info Node |
 
 ## Icons
@@ -133,6 +133,30 @@ python tools/icons/build_gh_icons.py
 - `STB Assemble Model`: input typed `Element`, `Load`, `Support`, optional `Results`, and
   `Write` → output `Text`, `DAT`, and typed `STb Model`. Area loads from
   `STb Area Load from Mesh` are split into panels with the connected elements here.
+  The optional `STb Shell` input (the last one) adds shell elements: it emits `PSEC` and
+  one `SHEL` per mesh face, and merges the mesh vertices with the frame nodes and with
+  each other at the document tolerance. A model may consist of shells only.
+- `STb Shell`: input `Name`, `Mesh` (meters), `STb Mat`, `Thickness` (mm), `Theta` (deg) →
+  typed `STb Shell`. Every mesh face (triangle or quad) becomes one shell element, so the
+  mesh is the analysis mesh: remesh it first (for example QuadRemesh) and make its
+  vertices coincide with the frame nodes it should connect to. The face normal is the
+  local z axis (the top face). Only isotropic sections can be made here; orthotropic
+  (`PMAT`) and layered (`PLAY`, CLT) sections have to be written in the `.dat` file.
+  The component reuses the `STb Element` icon for now.
+- `STb Shell Load`: input shell `Names` (empty = all shells), `LC`, `Dir` (0 normal,
+  1–3 global X/Y/Z per surface area, 4–6 per projected area) and `P` (kN/m²) → `STb Load`
+  that `STB Assemble Model` writes as `SLOD`. `STb Gravity Load` also loads the shells
+  with their self weight (thickness × Gamma).
+- `STb Shell Results`: input analyzed `STb Model`, `LC`, `Component` (0–7 = NX, NY, NXY,
+  MX, MY, MXY, QX, QY; 8–13 = top-face SX, SY, TXY, S1, S2, von Mises; 14–19 = the same
+  on the bottom face) and a displacement `Scale` → a mesh colored per element with the
+  shared 7-band palette, plus shell ids, values, element centres, the component name
+  with its unit, and the minimum and maximum. A legend with the same seven bands, from
+  the minimum to the maximum, is drawn at the right edge of the Rhino viewport; the
+  `Legend` input (default true) turns it off. Values are those at the element centres
+  in the element local axes (`SFRC` / `SSTR` of the `.out` file). It works for models
+  from `STB Assemble Model` and from `STb Analyze from file` alike. No legend is drawn in
+  the viewport yet.
 - `STb Assembly from file`: input `DAT Path` → output typed `STb Model`. Reads
   `MATE`/`SECT`/`NODE`/`ELEM`/`EJNT`/`CONS`/`PLOD`/`ELOD`/`EPLD`/`ALOD`/`GLOD`/`LCMB` into
   typed objects; other records (for example `LNME`, `DIAP`) are listed in a remark.
@@ -275,5 +299,6 @@ The first component to make production-ready is `StbAnalyzeComponent.cs`.
 6. Connect analyzed `STb Model` to any component in the `Results` group, or to
   `View Support Condition`, to inspect the model and results.
 6. `STB Assemble Model` auto-assigns material/section/element/node ids, resolves
-   load targets at the Rhino document tolerance, emits `EJNT`/`PLOD`/`ELOD`/`EPLD`/`ALOD`/`GLOD`/`LCMB`,
+   load targets at the Rhino document tolerance, emits `EJNT`/`PLOD`/`ELOD`/`EPLD`/`ALOD`/`GLOD`/`LCMB`
+   (and `PSEC`/`SHEL`/`SLOD` when shells are connected),
    merges duplicate nodes, and writes `.dat` text

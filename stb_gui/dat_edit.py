@@ -138,6 +138,17 @@ def delete_nodes(text: str, node_ids: list[int]) -> tuple[str, list[str]]:
             if any(nid in targets for nid in nids):
                 removed_other += 1
                 continue
+        if tag == "SHEL" and len(parts) >= 6:
+            # SHEL, ID, PSEC, N1, N2, N3, N4 (N4 blank or negative: triangle)
+            nids = []
+            for field in parts[3:7]:
+                try:
+                    nids.append(int(float(field)))
+                except (TypeError, ValueError):
+                    pass
+            if any(nid in targets for nid in nids):
+                removed_other += 1
+                continue
         out.append(line)
 
     if removed_nodes == 0:

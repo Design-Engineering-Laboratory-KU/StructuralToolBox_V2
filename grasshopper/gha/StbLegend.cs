@@ -49,6 +49,12 @@ namespace StbGrasshopper
         /// <summary>Draws a 0..maximum legend at the right edge, vertically centered.</summary>
         public static void Draw(IGH_PreviewArgs args, string title, double maximum)
         {
+            Draw(args, title, 0.0, maximum);
+        }
+
+        /// <summary>Draws a minimum..maximum legend (signed results) at the right edge.</summary>
+        public static void Draw(IGH_PreviewArgs args, string title, double minimum, double maximum)
+        {
             var display = args.Display;
             var viewport = args.Viewport.Bounds;
             var left = Math.Max(viewport.Left + 8, viewport.Right - Width - Margin);
@@ -68,12 +74,12 @@ namespace StbGrasshopper
 
             display.Draw2dRectangle(new Rectangle(barLeft, barTop, BarWidth, BarHeight), TextColor, 1, Color.Transparent);
 
-            var decimals = Decimals(maximum);
+            var decimals = Decimals(Math.Max(Math.Abs(minimum), Math.Abs(maximum)));
             var tickLeft = barLeft + BarWidth;
             for (var i = 0; i <= Bands; i++)
             {
                 var y = barTop + i * BarHeight / Bands;
-                var value = maximum * (Bands - i) / Bands;
+                var value = minimum + (maximum - minimum) * (Bands - i) / Bands;
                 display.Draw2dLine(
                     new System.Drawing.Point(tickLeft, y),
                     new System.Drawing.Point(tickLeft + TickLength, y),

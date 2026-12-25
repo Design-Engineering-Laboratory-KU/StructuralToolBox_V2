@@ -102,6 +102,38 @@ namespace StbGrasshopper
                         Mzc = ParseDouble(parts[16])
                     });
                 }
+                else if (parts[0] == "SFRC" && parts.Length >= 11)
+                {
+                    var lc = ParseInt(parts[1]);
+                    if (loadCase.HasValue && lc != loadCase.Value)
+                    {
+                        continue;
+                    }
+
+                    var row = new ShellForce { LoadCase = lc, ShellId = ParseInt(parts[2]) };
+                    for (var i = 0; i < 8; i++)
+                    {
+                        row.Values[i] = ParseDouble(parts[3 + i]);
+                    }
+
+                    results.ShellForces.Add(row);
+                }
+                else if (parts[0] == "SSTR" && parts.Length >= 12)
+                {
+                    var lc = ParseInt(parts[1]);
+                    if (loadCase.HasValue && lc != loadCase.Value)
+                    {
+                        continue;
+                    }
+
+                    var row = new ShellStress { LoadCase = lc, ShellId = ParseInt(parts[2]), Face = ParseInt(parts[3]) };
+                    for (var i = 0; i < 8; i++)
+                    {
+                        row.Values[i] = ParseDouble(parts[4 + i]);
+                    }
+
+                    results.ShellStresses.Add(row);
+                }
                 else if (parts[0] == "EWLD" && parts.Length >= 11)
                 {
                     var lc = ParseInt(parts[1]);

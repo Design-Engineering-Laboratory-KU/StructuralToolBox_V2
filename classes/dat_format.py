@@ -73,6 +73,26 @@ DMEM_FMTS = [">6", ">6", ">6", ">6", ">6"]
 DMEM_NAMES = ["ID", "DIAP", "N1", "N2", "N3"]
 DMEM_UNITS = ["", "", "", "", ""]
 
+PMAT_FMTS = [">6", ">10", ">9", ">9", ">9", ">6", ">9", ">9", ">7"]
+PMAT_NAMES = ["ID", "NAME", "EX", "EY", "GXY", "NUXY", "GXZ", "GYZ", "GAMMA"]
+PMAT_UNITS = ["", "", "N/mm2", "N/mm2", "N/mm2", "-", "N/mm2", "N/mm2", "kN/m3"]
+
+PSEC_FMTS = [">6", ">10", ">6", ">6", ">8", ">7"]
+PSEC_NAMES = ["ID", "NAME", "MTYPE", "MAT", "T", "THETA"]
+PSEC_UNITS = ["", "", "", "", "mm", "deg"]
+
+PLAY_FMTS = [">6", ">4", ">8", ">6", ">6", ">7"]
+PLAY_NAMES = ["PSEC", "NO", "T", "MTYPE", "MAT", "ANGLE"]
+PLAY_UNITS = ["", "", "mm", "", "", "deg"]
+
+SHEL_FMTS = [">6", ">6", ">6", ">6", ">6", ">6"]
+SHEL_NAMES = ["ID", "PSEC", "N1", "N2", "N3", "N4"]
+SHEL_UNITS = ["", "", "", "", "", ""]
+
+SLOD_FMTS = [">6", ">5", ">6", ">4", ">9"]
+SLOD_NAMES = ["LC", "TRGT", "ID", "DIR", "P"]
+SLOD_UNITS = ["", "", "", "", "kN/m2"]
+
 DCON_FMTS = [">6", ">4", ">6", ">4", ">8", ">8"]
 DCON_NAMES = ["DIAP", "TRGT", "ID", "CONN", "TOL", "SPACING"]
 DCON_UNITS = ["", "", "", "", "m", "m"]
@@ -211,6 +231,45 @@ SECTION_HEADERS: dict[str, list[str]] = {
     "DMEM": [
         "# --- DIAPHRAGM MEMBRANE ELEMENT(DMEM) ---",
         header_line("DMEM", DMEM_FMTS, DMEM_NAMES),
+    ],
+    "PMAT": [
+        "# --- PLATE MATERIAL, ORTHOTROPIC(PMAT) ---",
+        header_line("PMAT", PMAT_FMTS, PMAT_NAMES),
+        unit_line("PMAT", PMAT_FMTS, PMAT_UNITS),
+        *_notes("#   X: main axis (grain), Y: across, Z: through the thickness"),
+    ],
+    "PSEC": [
+        "# --- PLATE SECTION(PSEC) ---",
+        header_line("PSEC", PSEC_FMTS, PSEC_NAMES),
+        unit_line("PSEC", PSEC_FMTS, PSEC_UNITS),
+        *_notes(
+            "#   MTYPE: 0=MATE (isotropic)  1=PMAT (orthotropic)  2=layers (PLAY; MAT, T blank)",
+            "#   THETA: angle of the section x axis from the projected global X axis",
+        ),
+    ],
+    "PLAY": [
+        "# --- PLATE LAYER(PLAY) ---",
+        header_line("PLAY", PLAY_FMTS, PLAY_NAMES),
+        unit_line("PLAY", PLAY_FMTS, PLAY_UNITS),
+        *_notes(
+            "#   NO: 1 = bottom layer (local -z side), upward",
+            "#   MTYPE: 0=MATE  1=PMAT   ANGLE: main axis from the section x axis",
+        ),
+    ],
+    "SHEL": [
+        "# --- SHELL ELEMENT(SHEL) ---",
+        header_line("SHEL", SHEL_FMTS, SHEL_NAMES),
+        *_notes("#   N4 blank: triangle. Nodes in order around the element."),
+    ],
+    "SLOD": [
+        "# --- SHELL SURFACE LOAD(SLOD) ---",
+        header_line("SLOD", SLOD_FMTS, SLOD_NAMES),
+        unit_line("SLOD", SLOD_FMTS, SLOD_UNITS),
+        *_notes(
+            "#   TRGT: 0=SHEL id  1=all shells of a PSEC id  2=all shells (ID blank)",
+            "#   DIR: 0=normal (local z)  1,2,3=global X,Y,Z per surface area",
+            "#        4,5,6=global X,Y,Z per projected area",
+        ),
     ],
     "DCON": [
         "# --- DIAPHRAGM CONNECTION(DCON) ---",
@@ -440,6 +499,11 @@ def example_line(key: str) -> str:
         "DOPN": record_line("DOPN", [">6", ">6", ">6", ">6"], [1, 4, 5, 6]),
         "DMEM": record_line("DMEM", DMEM_FMTS, [1, 1, 0, 1, 2]),
         "DCON": record_line("DCON", DCON_FMTS, [1, 1, 0, 0, 0.01, ""]),
+        "PMAT": record_line("PMAT", PMAT_FMTS, [1, "CLT_L", 6000, 200, 400, 0.0, 400, 50, 4.0]),
+        "PSEC": record_line("PSEC", PSEC_FMTS, [1, "SLAB150", 0, 0, 150.0, 0.0]),
+        "PLAY": record_line("PLAY", PLAY_FMTS, [2, 1, 30.0, 1, 1, 0.0]),
+        "SHEL": record_line("SHEL", SHEL_FMTS, [0, 1, 0, 1, 2, 3]),
+        "SLOD": record_line("SLOD", SLOD_FMTS, [1, 1, 1, 3, -2.0]),
         "DLOD": record_line("DLOD", DLOD_AREA_FMTS, [1, 1, 0, 1.0, 0.0]),
         "WWLL": record_line("WWLL", WWLL_FMTS, [1, "W1_X", 0, 2.0, 1.82, 2.73, 0, 0.0083333333, 11, 12, 22, 21, 10, 1]),
         "EJNT": record_line("EJNT", EJNT_FMTS, [0, 0.0, "", "", 0.0, "", ""]),
@@ -480,6 +544,11 @@ RECORD_FMTS: dict[str, list[str]] = {
     "DIAP": DIAP_FMTS,
     "DMEM": DMEM_FMTS,
     "DCON": DCON_FMTS,
+    "PMAT": PMAT_FMTS,
+    "PSEC": PSEC_FMTS,
+    "PLAY": PLAY_FMTS,
+    "SHEL": SHEL_FMTS,
+    "SLOD": SLOD_FMTS,
     "WWLL": WWLL_FMTS,
     "EJNT": EJNT_FMTS,
     "CONS": CONS_FMTS,
@@ -581,6 +650,11 @@ NAME_ROWS: dict[str, list[str]] = {
     "DIAP": DIAP_NAMES,
     "DMEM": DMEM_NAMES,
     "DCON": DCON_NAMES,
+    "PMAT": PMAT_NAMES,
+    "PSEC": PSEC_NAMES,
+    "PLAY": PLAY_NAMES,
+    "SHEL": SHEL_NAMES,
+    "SLOD": SLOD_NAMES,
     "WWLL": WWLL_NAMES,
     "EJNT": EJNT_NAMES,
     "CONS": CONS_NAMES,
@@ -706,8 +780,9 @@ def write_dat_text(path: str, text: str) -> None:
 
 
 NEW_MODEL_ORDER_ADVANCED = [
-    "MATE", "DMAT", "SECT", "NODE", "ELEM", "DIAP", "DREG", "DOPN", "DMEM", "DCON",
-    "DLOD", "WWLL", "EJNT", "CONS", "LNME", "LCMB", "PLOD", "ELOD", "EPLD", "ALOD", "GLOD",
+    "MATE", "DMAT", "PMAT", "SECT", "PSEC", "PLAY", "NODE", "ELEM", "SHEL",
+    "DIAP", "DREG", "DOPN", "DMEM", "DCON",
+    "DLOD", "WWLL", "EJNT", "CONS", "LNME", "LCMB", "PLOD", "ELOD", "EPLD", "ALOD", "SLOD", "GLOD",
     "NMAS", "AXIS", "PLOT",
 ]
 

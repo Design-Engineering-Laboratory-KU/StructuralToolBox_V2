@@ -291,7 +291,69 @@ def local_axis():
     return img
 
 
+SHELL_QUAD = [(2.6, 15.2), (13.6, 10.6), (21.6, 15.4), (10.4, 20.6)]
+
+
+def _shell_point(u, v, quad=SHELL_QUAD):
+    """Point of the patch at (u, v) in 0..1 (bilinear)."""
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = quad
+    xa, ya = x0 + (x1 - x0) * u, y0 + (y1 - y0) * u
+    xb, yb = x3 + (x2 - x3) * u, y3 + (y2 - y3) * u
+    return (xa + (xb - xa) * v, ya + (yb - ya) * v)
+
+
+def _shell_patch(d, quad=SHELL_QUAD, cells=None, n=3):
+    """A meshed plate: outline, n x n grid, optionally some filled cells."""
+    shape(d, quad, width=1.4)
+    for (i, j), color in (cells or {}).items():
+        d.polygon(sc([_shell_point(i / n, j / n, quad), _shell_point((i + 1) / n, j / n, quad),
+                      _shell_point((i + 1) / n, (j + 1) / n, quad), _shell_point(i / n, (j + 1) / n, quad)]),
+                  fill=color)
+    for k in range(1, n):
+        stroke(d, [_shell_point(k / n, 0, quad), _shell_point(k / n, 1, quad)], width=0.8)
+        stroke(d, [_shell_point(0, k / n, quad), _shell_point(1, k / n, quad)], width=0.8)
+    stroke(d, quad, width=1.4, close=True)
+
+
+def shell():
+    img = canvas()
+    d = ImageDraw.Draw(img)
+    quad = [(2.4, 11.6), (13.4, 5.4), (21.6, 11.8), (10.6, 18.6)]
+    _shell_patch(d, quad)
+    for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+        x, y = _shell_point(u, v, quad)
+        disc(d, x, y, 1.5, fill=BLACK, width=0.6)
+    return img
+
+
+def shell_load():
+    img = canvas()
+    d = ImageDraw.Draw(img)
+    _shell_patch(d)
+    for x, y in ((7.0, 13.4), (12.4, 11.6), (17.4, 13.6)):
+        arrow(d, (x, 2.4), (x, y), width=1.2, head=3.0, spread=2.5)
+    return img
+
+
+def shell_results():
+    img = canvas()
+    d = ImageDraw.Draw(img)
+    low, mid, high = (35, 120, 220, 255), (245, 220, 40, 255), (215, 35, 35, 255)
+    quad = [(1.6, 11.8), (10.6, 5.6), (17.4, 11.8), (8.4, 18.6)]
+    cells = {(i, j): low for i in range(3) for j in range(3)}
+    cells.update({(1, 0): mid, (0, 1): mid, (2, 1): mid, (1, 2): mid, (1, 1): high})
+    _shell_patch(d, quad, cells)
+    # Legend bar at the right.
+    for k, color in enumerate((high, mid, low)):
+        d.rectangle(sc([(19.6, 5.0 + 4.6 * k), (22.2, 9.6 + 4.6 * k)]), fill=color)
+    stroke(d, [(19.6, 5.0), (22.2, 5.0), (22.2, 18.8), (19.6, 18.8)], width=0.9, close=True)
+    return img
+
+
 DRAWINGS = {
+    "Shell": shell,
+    "ShellLoad": shell_load,
+    "ShellResults": shell_results,
     "GridFrame": grid_frame,
     "LineLoad": line_load,
     "AreaLoad": area_load,

@@ -33,6 +33,27 @@ STABLE_COND_MAX = 1.0e10
 # runs 1.1-1.6x faster. Below it SuperLU's default COLAMD is about twice as
 # fast, so small and irregular models keep it.
 LARGE_SYSTEM_NNZ = 200000
+# Pivoting threshold of the large-system factorization: the diagonal is kept
+# as pivot unless it is this much smaller than the largest entry of its column.
+SYMMETRIC_PIVOT_THRESH = 0.01
+
+
+def sparse_lu(_k):
+    """Sparse LU of a symmetric system matrix (CSC).
+
+    Small systems keep the default ordering. Large ones use a symmetric
+    minimum-degree ordering and pivot on the diagonal: with free pivoting the
+    ordering is lost and the factors of a plate or shell mesh fill in by
+    orders of magnitude.
+    """
+
+    if _k.nnz > LARGE_SYSTEM_NNZ:
+        return splu(
+            _k, permc_spec="MMD_AT_PLUS_A",
+            diag_pivot_thresh=SYMMETRIC_PIVOT_THRESH,
+            options=dict(SymmetricMode=True),
+        )
+    return splu(_k, permc_spec="COLAMD")
 
 # Sign flips applied to member-end forces for reporting. Index 6 (fxj) and
 # 9 (mxj) are left as-is; the rest depend on whether the member is vertical.
@@ -144,10 +165,7 @@ class Solve:
         # eigendecomposition.
         kG = kG.tocsc()
         try:
-            lu = splu(
-                kG,
-                permc_spec="MMD_AT_PLUS_A" if kG.nnz > LARGE_SYSTEM_NNZ else "COLAMD",
-            )
+            lu = sparse_lu(kG)
         except RuntimeError as ex:
             raise ValueError(
                 "Model stiffness matrix is singular: {0}".format(ex)
@@ -173,6 +191,7 @@ class Solve:
         self.SetNodalDisps(x) 
         self.CalcElemForces()
         self.CalcMembraneForces()
+        self.CalcShellForces(x)
         self.CalcReactions(x)
 
         self.isModelSolved = True
@@ -298,6 +317,53 @@ class Solve:
 
         return
     
+    def CalcShellForces(self, _disps):
+        """Strains and stress resultants at the centre of every shell element."""
+
+        batches = self.mdl.ShellBatches() if getattr(self.mdl, "shells", None) else []
+        if not batches:
+            return
+        U = _as_dense_disps(_disps)[:, :self.num_lcs]
+        for b in batches:
+            strains, forces = b.results(U, self.ndof)
+            for k, e in enumerate(b.shells):
+                e.strains = strains[k]
+                e.forces = forces[k]
+
+        return
+
+    def AddShellLoads(self, lm):
+        """Self weight (GLOD) and surface loads (SLOD) of the shell elements."""
+
+        mdl = self.mdl
+        batches = mdl.ShellBatches() if getattr(mdl, "shells", None) else []
+        if not batches:
+            return
+        for b in batches:
+            node_rows = self.ndof * np.array(
+                [[nd.cid for nd in e.nodes] for e in b.shells], dtype=np.int64)
+            ez = b.R[:, 2, :]
+
+            def add(q, col):
+                f = b.nodal_loads(q)
+                for d in range(3):
+                    np.add.at(lm[:, col], node_rows + d, f[:, :, d])
+
+            weight = np.array([e.psec.weight for e in b.shells], dtype=np.float64)
+            if np.any(weight > 0.0):
+                for g in mdl.glds:
+                    acc = np.array([g.gx, g.gy, g.gz], dtype=np.float64)
+                    add((weight / common.GRAVITY)[:, None] * acc[None, :], g.clc)
+            for sl in getattr(mdl, "slds", []):
+                if sl.clc is None:
+                    continue
+                hit = np.array([sl.applies_to(e) for e in b.shells], dtype=bool)
+                if not np.any(hit):
+                    continue
+                add(sl.pressure_vector(ez) * hit[:, None], sl.clc)
+
+        return
+
     def CalcReactions(self, _disps):
 
         kG_orig = self.kG_orig
@@ -827,6 +893,11 @@ class Solve:
             vals = np.stack([np.asarray(m.ekG, dtype=np.float64) for m in dmems])
             blocks.append((dofs, vals))
 
+        # Shell elements: 18x18 (triangles) and 24x24 (quadrilaterals).
+        if getattr(mdl, "shells", None):
+            for b in mdl.ShellBatches():
+                blocks.append((b.dofs(ndof), b.stiffness()))
+
         # Wood shear panels: rank-one 12x12 spring on the corner translations.
         wshears = getattr(mdl, "wshears", [])
         if wshears:
@@ -976,6 +1047,7 @@ class Solve:
                 lm[row + i, col] += ld
 
         self.AddDiaphragmLoads(lm)
+        self.AddShellLoads(lm)
 
         #
         # for element load

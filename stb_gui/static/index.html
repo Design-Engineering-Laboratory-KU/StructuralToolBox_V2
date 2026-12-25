@@ -183,6 +183,16 @@
       </label>
       <button type="button" id="btnDispContourAuto" class="btn-disp-contour-auto">Auto</button>
     </div>
+    <div id="shellLegendOverlay" class="viewport-disp-legend viewport-shell-legend" hidden>
+      <div id="shellLegendTitle" class="viewport-disp-legend-title"></div>
+      <div id="shellLegendLc" class="viewport-disp-legend-lc"></div>
+      <div id="shellLegendMax" class="viewport-shell-legend-value"></div>
+      <div class="viewport-disp-legend-bar-wrap">
+        <div id="shellLegendBar" class="viewport-disp-legend-bar"></div>
+        <div id="shellLegendTicks" class="viewport-disp-legend-ticks"></div>
+      </div>
+      <div id="shellLegendMin" class="viewport-shell-legend-value"></div>
+    </div>
     <div id="distanceOverlay" class="distance-overlay" hidden></div>
     <div id="viewerInfoOverlay" class="viewer-info-overlay"></div>
     <div id="windLegendOverlay" class="viewport-wind-legend advanced-only" hidden>
@@ -325,6 +335,49 @@
           </label>
           <button type="button" id="btnExportSectionSolidsDxf" class="btn-panel-inline" title="Export section solid mesh to DXF (undeformed)">DXF export</button>
         </div>
+        <div class="panel-check-row" id="shellDisplayRow" hidden>
+          <label class="panel-check panel-check-compact">
+            <input type="checkbox" id="chkShell" checked> Shell elements
+          </label>
+          <label class="panel-check panel-check-compact panel-check-edge" title="Show shell element edge lines">
+            <input type="checkbox" id="chkShellEdge" checked> Edge
+          </label>
+        </div>
+        <label class="panel-check panel-check-inline" id="shellResultRow" hidden>
+          <span>Shell result</span>
+          <select id="shellResult" disabled>
+            <option value="">None</option>
+            <optgroup label="Stress resultants">
+              <option value="0">NX</option>
+              <option value="1">NY</option>
+              <option value="2">NXY</option>
+              <option value="3">MX</option>
+              <option value="4">MY</option>
+              <option value="5">MXY</option>
+              <option value="6">QX</option>
+              <option value="7">QY</option>
+            </optgroup>
+            <optgroup label="Top face stress">
+              <option value="8">SX top</option>
+              <option value="9">SY top</option>
+              <option value="10">TXY top</option>
+              <option value="11">S1 top</option>
+              <option value="12">S2 top</option>
+              <option value="13">von Mises top</option>
+            </optgroup>
+            <optgroup label="Bottom face stress">
+              <option value="14">SX bottom</option>
+              <option value="15">SY bottom</option>
+              <option value="16">TXY bottom</option>
+              <option value="17">S1 bottom</option>
+              <option value="18">S2 bottom</option>
+              <option value="19">von Mises bottom</option>
+            </optgroup>
+          </select>
+        </label>
+        <label class="panel-check" id="shellAxesRow" hidden title="Local x (red) and y (green) axes of the shell elements">
+          <input type="checkbox" id="chkShellAxes"> Shell local axes
+        </label>
         <div class="panel-check-row advanced-only">
           <label class="panel-check panel-check-compact">
             <input type="checkbox" id="chkMembrane" checked> Diaphragm members

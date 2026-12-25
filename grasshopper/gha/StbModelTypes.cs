@@ -264,6 +264,7 @@ namespace StbGrasshopper
         public List<StbElementModel> Elements { get; } = new List<StbElementModel>();
         public List<StbSupportModel> Supports { get; } = new List<StbSupportModel>();
         public List<StbLoadModel> Loads { get; } = new List<StbLoadModel>();
+        public List<StbShellModel> Shells { get; } = new List<StbShellModel>();
         public StbParsedResults Results { get; set; }
         public string DatText { get; set; } = string.Empty;
         public string DatPath { get; set; } = string.Empty;
@@ -277,6 +278,7 @@ namespace StbGrasshopper
             foreach (var element in Elements) copy.Elements.Add(element?.Duplicate());
             foreach (var support in Supports) copy.Supports.Add(support?.Duplicate());
             foreach (var load in Loads) copy.Loads.Add(load?.Duplicate());
+            foreach (var shell in Shells) copy.Shells.Add(shell?.Duplicate());
             foreach (var pair in UntypedRecordCounts) copy.UntypedRecordCounts[pair.Key] = pair.Value;
             copy.Results = Results;
             copy.DatText = DatText;
@@ -286,7 +288,9 @@ namespace StbGrasshopper
 
         public override string ToString()
         {
-            return "STb Model (elements=" + Elements.Count + ", supports=" + Supports.Count + ")";
+            return "STb Model (elements=" + Elements.Count
+                + (Shells.Count > 0 ? ", shells=" + Shells.Count : string.Empty)
+                + ", supports=" + Supports.Count + ")";
         }
     }
 
@@ -299,6 +303,7 @@ namespace StbGrasshopper
         Combination,
         MeshArea,
         ElementPoint,
+        ShellSurface,
     }
 
     public sealed class StbLoadModel
@@ -321,6 +326,11 @@ namespace StbGrasshopper
         public double MeshTolerance { get; set; }
         public Vector3d Acceleration { get; set; }
         public string CombinationName { get; set; } = string.Empty;
+
+        // Shell surface load (SLOD): direction code 0-6 and intensity in kN/m2.
+        // ElementNames holds the shell names; empty means all shells.
+        public int ShellDirection { get; set; } = 3;
+        public double ShellPressure { get; set; }
         public List<double> CombinationFactors { get; } = new List<double>();
         public List<int> CombinationCases { get; } = new List<int>();
 
@@ -343,6 +353,8 @@ namespace StbGrasshopper
                 MeshTolerance = MeshTolerance,
                 Acceleration = Acceleration,
                 CombinationName = CombinationName,
+                ShellDirection = ShellDirection,
+                ShellPressure = ShellPressure,
             };
             copy.BoundaryLines.AddRange(BoundaryLines);
             copy.Meshes.AddRange(Meshes);
@@ -515,6 +527,8 @@ namespace StbGrasshopper
                     return "Gravity load LC" + LoadCase + " " + Acceleration;
                 case StbLoadKind.Combination:
                     return "Combination LC" + LoadCase + " " + CombinationName;
+                case StbLoadKind.ShellSurface:
+                    return "Shell load LC" + LoadCase + " dir " + ShellDirection + " p=" + StbRecord.Number(ShellPressure);
                 default:
                     return "Point load LC" + LoadCase + " @ " + Point;
             }

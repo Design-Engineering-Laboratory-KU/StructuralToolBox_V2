@@ -94,6 +94,15 @@ def cmd_doctor(args):
     return EXIT_OK
 
 
+def _warn_unknown_records(mdl):
+    """Say which lines of the input were skipped because of their record name."""
+
+    from classes.io import unknown_record_warnings
+
+    for w in unknown_record_warnings(mdl):
+        _stderr("Warning: " + w)
+
+
 def cmd_validate(args):
     _ensure_project_root_on_path()
     from stb_engine import parse_input
@@ -108,6 +117,8 @@ def cmd_validate(args):
     except StbParseError as ex:
         _stderr("Parse error: " + str(ex))
         return EXIT_INPUT
+
+    _warn_unknown_records(mdl)
 
     if args.verbose:
         print("Input OK: " + args.input)
@@ -150,6 +161,8 @@ def cmd_solve(args):
     except StbParseError as ex:
         _stderr("Parse error: " + str(ex))
         return EXIT_INPUT
+
+    _warn_unknown_records(mdl)
 
     try:
         _solve_with_stdout_control(mdl, args.quiet)

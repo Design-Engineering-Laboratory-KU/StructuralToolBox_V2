@@ -63,7 +63,11 @@ class Mdl:
                  _dloads = None,
                  _wwalls = None,
                  _wshears = None,
-                 _input_warnings = None):
+                 _input_warnings = None,
+                 _pmats = None,
+                 _psecs = None,
+                 _shells = None,
+                 _slds = None):
 
         self.nds        = _nds if _nds is not None else []
         self.elms       = _elms if _elms is not None else []
@@ -90,6 +94,11 @@ class Mdl:
         self.wwalls     = _wwalls if _wwalls is not None else []
         self.wshears    = _wshears if _wshears is not None else []
         self.wwelems    = []  # WOOD_RATED_WALL MODEL=3 wall elements (reporting view)
+        self.pmats      = _pmats if _pmats is not None else []    # PMAT orthotropic plate materials
+        self.psecs      = _psecs if _psecs is not None else []    # PSEC plate sections
+        self.shells     = _shells if _shells is not None else []  # SHEL shell elements
+        self.slds       = _slds if _slds is not None else []      # SLOD surface loads
+        self._shell_batches = None
         self.nmass      = []  # NMAS nodal masses (eigenvalue analysis)
         self.modal      = None  # ModalResult, set by ModalSolve
         self.dyna       = None  # DynamicSettings (DYNA, DAMP, WAVE, DOUT records)
@@ -168,7 +177,9 @@ class Mdl:
                 relevant_glds = list(filter(lambda gl: gl.lc == lc, self.glds))
                 relevant_alds = list(filter(lambda al: al.lc == lc, self.alds))
                 relevant_dloads = list(filter(lambda dl: dl.lc == lc, self.dloads))
-                relevant_lds = relevant_plds + relevant_elds + relevant_glds + relevant_alds + relevant_dloads
+                relevant_slds = list(filter(lambda sl: sl.lc == lc, self.slds))
+                relevant_lds = (relevant_plds + relevant_elds + relevant_glds + relevant_alds
+                                + relevant_dloads + relevant_slds)
 
                 # print(f"self.lds: {[l.id for l in self.lds]}")
                 # create combined load
@@ -217,6 +228,10 @@ class Mdl:
                         newld.mass *= factor
                         newld.weight *= factor
                         self.dloads.append(newld)
+
+                    elif type(l).__name__ == "SLd":
+                        newld.p *= factor
+                        self.slds.append(newld)
 
         # # create area loads
 
@@ -357,6 +372,20 @@ class Mdl:
             else:
                 dl.clc = lcs.index(dl.lc)
 
+        # shell surface loads
+        for sl in self.slds:
+            if sl.lc not in lcs:
+                lcs.append(sl.lc)
+                sl.clc = self.max_clc
+                self.max_clc += 1
+            else:
+                sl.clc = lcs.index(sl.lc)
+
+        for cid, s in enumerate(self.shells):
+            s.cid = cid
+        for cid, s in enumerate(self.psecs):
+            s.cid = cid
+
         # diaphragm materials, regions and membrane elements
         cid = 0
         for dm in self.dmats:
@@ -379,6 +408,14 @@ class Mdl:
         self.nodes_by_cid = _index_by_attr(self.nds, 'cid')
 
         return
+
+    def ShellBatches(self):
+        """Shell elements grouped for array processing (triangles, quadrilaterals)."""
+
+        if self._shell_batches is None:
+            from shell import build_batches
+            self._shell_batches = build_batches(self.shells) if self.shells else []
+        return self._shell_batches
 
     def FindNodeFromId(self, _id) -> Nd | Literal[-1]:
 
@@ -429,6 +466,11 @@ class Mdl:
 
         self.nds  = []
         self.elms = []
+        self.shells = []
+        self.psecs = []
+        self.pmats = []
+        self.slds = []
+        self._shell_batches = None
         self.dmems = []
         self.dmats = []
         self.diaps = []

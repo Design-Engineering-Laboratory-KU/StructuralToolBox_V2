@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 
-from stb_gui.model_json import model_display_path, resolve_model_path
+from stb_gui.model_json import model_display_path, resolve_model_path, shell_edge_pairs
 
 MAX_MODES = 60
 
@@ -89,6 +89,7 @@ def build_modal_view(path, modes=6, mass_lc="auto", vertical=False):
             for n in nodes
         ],
         "elements": [[index[e.n0.id], index[e.n1.id], e.id] for e in mdl.elms],
+        "shell_edges": shell_edge_pairs(mdl, index),
         "supports": supports,
         "shapes": [
             [[round(float(v), 6) for v in res.shapes[i, k, 0:3]] for k in range(len(nodes))]

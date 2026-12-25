@@ -41,6 +41,16 @@ def support_reaction(node, load_case_index):
     return tuple(float(v) for v in node.reacts[load_case_index, :6])
 
 
+def shell_resultants(shell, load_case_index):
+    """Stress resultants of a shell element (SHEL) at its centre, in its local axes.
+
+    Returns (Nx, Ny, Nxy, Mx, My, Mxy, Qx, Qy): N and Q in N/m, M in N*m/m.
+    Mx bends the local x direction; positive = tension on the top (+z) face.
+    """
+
+    return tuple(float(v) for v in shell.forces[:8, load_case_index])
+
+
 def membrane_shear_flow(membrane, load_case_index):
     """In-plane shear of a diaphragm triangle (DMEM) in N/m, in its local axes."""
 

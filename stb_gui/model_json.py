@@ -623,6 +623,8 @@ def mdl_to_dict(mdl, relpath=None, solved=False):
                 item["membrane_forces"][str(lc)] = [float(v) * 1e-3 for v in m.mforces[:, i]]
         membrane_elements.append(item)
 
+    shells, plate_sections = _shell_entries(mdl, solved)
+
     bounds = None
     if mdl.bounds != None:
         bounds = [
@@ -708,7 +710,87 @@ def mdl_to_dict(mdl, relpath=None, solved=False):
         "wood_rated_walls": wood_rated_walls,
         "wood_shear_panels": wood_shear_panels,
         "membrane_elements": membrane_elements,
+        "plate_sections": plate_sections,
+        "shells": shells,
     }
+
+
+# Results of a shell element, in the order they are sent to the viewer:
+# 8 stress resultants [kN/m, kNm/m], then top and bottom face stresses
+# (sx, sy, txy, s1, s2, von Mises) [N/mm2].
+SHELL_RESULT_NAMES = (
+    "NX", "NY", "NXY", "MX", "MY", "MXY", "QX", "QY",
+    "SX_TOP", "SY_TOP", "TXY_TOP", "S1_TOP", "S2_TOP", "VM_TOP",
+    "SX_BOT", "SY_BOT", "TXY_BOT", "S1_BOT", "S2_BOT", "VM_BOT",
+)
+
+
+def shell_edge_pairs(mdl, index):
+    """Edges of the shell elements as pairs of node indices, each edge once."""
+
+    seen = set()
+    out = []
+    for s in getattr(mdl, "shells", None) or []:
+        ids = [index[n.id] for n in s.nodes]
+        for a, b in zip(ids, ids[1:] + ids[:1]):
+            key = (a, b) if a < b else (b, a)
+            if key not in seen:
+                seen.add(key)
+                out.append([a, b])
+    return out
+
+
+def _shell_entries(mdl, solved):
+    """Shell elements and plate sections for the viewer."""
+
+    shell_list = getattr(mdl, "shells", None) or []
+    sections = []
+    for s in sorted(getattr(mdl, "psecs", None) or [], key=lambda x: x.id):
+        sections.append({
+            "id": s.id,
+            "name": s.name,
+            "thickness_mm": float(s.t) * 1e3,
+            "mtype": int(s.mtype),
+            "material_name": "" if s.is_layered else str(getattr(s.mat, "name", "")),
+            "theta": float(s.theta),
+            "layers": [
+                {"no": l.no, "thickness_mm": float(l.t) * 1e3,
+                 "material_name": str(getattr(l.mat, "name", "")), "angle": float(l.angle)}
+                for l in s.layers
+            ] if s.is_layered else [],
+        })
+    if not shell_list:
+        return [], sections
+
+    from shell import face_stresses, principal_and_mises
+    import numpy as np
+
+    mdl.ShellBatches()     # local axes and areas
+    shells = []
+    for s in sorted(shell_list, key=lambda x: x.id):
+        item = {
+            "id": s.id,
+            "psec": s.psec.id,
+            "nodes": [n.id for n in s.nodes],
+            "area": float(s.area),
+            "center": [float(v) for v in s.center],
+            "ex": [float(v) for v in s.ex],
+            "ey": [float(v) for v in s.ey],
+            "ez": [float(v) for v in s.ez],
+        }
+        if solved and s.forces is not None and mdl.lcs != None:
+            bottom, top = face_stresses(s.psec, s.strains)
+            values = [s.forces * 1e-3]
+            for sig in (top, bottom):
+                s1, s2, vm = principal_and_mises(sig.T)
+                values.append(np.vstack([sig, s1[None, :], s2[None, :], vm[None, :]]) * 1e-6)
+            table = np.vstack(values)                    # (20, cases)
+            item["results"] = {
+                str(lc): [float("%.6g" % v) for v in table[:, i]]
+                for i, lc in enumerate(mdl.lcs)
+            }
+        shells.append(item)
+    return shells, sections
 
 
 def _load_mdl(path, solve=False, quiet=True):

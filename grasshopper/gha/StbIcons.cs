@@ -23,6 +23,9 @@ namespace StbGrasshopper
         public static Bitmap PointLoad => Get("PointLoad");
         public static Bitmap LineLoad => Get("LineLoad");
         public static Bitmap AreaLoad => Get("AreaLoad");
+        public static Bitmap Shell => Get("Shell");
+        public static Bitmap ShellLoad => Get("ShellLoad");
+        public static Bitmap ShellResults => Get("ShellResults");
         public static Bitmap GravityLoad => Get("GravityLoad");
         public static Bitmap LoadCombination => Get("LoadCombination");
         public static Bitmap AreaTributary => Get("AreaTributary");

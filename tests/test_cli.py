@@ -36,6 +36,37 @@ class TestStbCli(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertTrue("nodes:" in r.stdout)
 
+    def test_unknown_record_names_are_reported(self):
+        # A misspelt record (LOAD for PLOD) is skipped; the commands and the GUI data say so.
+        out_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_tmp_out", "unknown_record")
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, "unknown.dat")
+        with open(_data_path("../examples/cantilever.dat"), encoding="utf-8") as fh:
+            text = fh.read()
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text + "\nLOAD, 1, 0, 0, 0, -5, 0, 0, 0\nLOAD, 1, 1, 0, 0, -5, 0, 0, 0\n\n   \nNOOD, 9, 0, 0, 0\n")
+        n = len(text.splitlines())
+
+        from stb_engine import parse_input
+        mdl = parse_input((text + "\nLOAD, 1, 0, 0, 0, -5, 0, 0, 0\n").splitlines(keepends=True))
+        self.assertEqual(
+            [w for w in mdl.input_warnings if w.startswith("Unknown record")],
+            ["Unknown record 'LOAD' on line {0}: ignored. Point loads are written with PLOD.".format(n + 2)])
+        clean = parse_input(text.splitlines(keepends=True))
+        self.assertEqual([w for w in clean.input_warnings if w.startswith("Unknown record")], [])
+
+        for command in (["validate", path], ["solve", path, "-q", "-o", os.path.join(out_dir, "unknown.out")]):
+            r = _run_stb(command)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Warning: Unknown record 'LOAD' on line {0} and 1 more line(s): ignored.".format(n + 2), r.stderr)
+            self.assertIn("Warning: Unknown record 'NOOD'", r.stderr)
+        r = _run_stb(["validate", _data_path("../examples/cantilever.dat")])
+        self.assertNotIn("Unknown record", r.stderr)
+
+        from stb_gui.model_json import load_model_dict
+        d = load_model_dict(os.path.relpath(path, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), solve=False, use_cached=False)
+        self.assertEqual(len([w for w in d["input_warnings"] if w.startswith("Unknown record")]), 2)
+
     def test_validate_missing_file(self):
         r = _run_stb(["validate", "data/no_such_file.dat"])
         self.assertEqual(r.returncode, 1)

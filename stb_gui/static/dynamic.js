@@ -171,6 +171,7 @@ function showInMain() {
   callMain((overlay) => overlay.show(modelPath, {
     nodes: view.nodes,
     elements: view.elements,
+    shellEdges: view.shell_edges || [],
     frameTimes: view.frame_times,
     frames: frames,
     maxDisp: view.max_disp_m,

@@ -1,0 +1,138 @@
+# --- SAMPLE: CLT PANEL (LAYERED SHELL SECTION) ---
+# CLT floor panel, 5 layers x 30 mm = 150 mm, span 4.0 m (X), width 2.0 m (Y),
+# simply supported along both ends (X = 0 and X = 4.0). Outer layers along the span.
+# LC 0: self weight (GLOD)   LC 1: live load 2.0 kN/m2 (SLOD)   LC 2: 1.0 x LC0 + 1.0 x LC1
+#
+# --- PLATE MATERIAL(PMAT) ---
+#         ID,       NAME,      EX,      EY,     GXY,   NUXY,     GXZ,     GYZ,   GAMMA
+#                          (N/mm2)  (N/mm2)  (N/mm2)          (N/mm2)  (N/mm2)  (kN/m3)
+PMAT,      1,      SUGI,    6000,     200,     400,    0.0,     400,      40,     4.0
+#
+# --- PLATE SECTION(PSEC) ---
+#         ID,       NAME,  MTYPE,    MAT,       T,  THETA
+#                                             (mm)   (deg)
+#   MTYPE: 0=MATE (isotropic)  1=PMAT (orthotropic)  2=layers (PLAY; MAT, T blank)
+PSEC,      1,  CLT5-150,      2,       ,        ,    0.0
+#
+# --- PLATE LAYER(PLAY) ---
+#       PSEC,     NO,       T,  MTYPE,    MAT,  ANGLE
+#                         (mm)                   (deg)
+#   NO 1 = bottom layer (local -z); ANGLE from the section x axis
+PLAY,      1,      1,    30.0,      1,      1,    0.0
+PLAY,      1,      2,    30.0,      1,      1,   90.0
+PLAY,      1,      3,    30.0,      1,      1,    0.0
+PLAY,      1,      4,    30.0,      1,      1,   90.0
+PLAY,      1,      5,    30.0,      1,      1,    0.0
+#
+# --- NODE ---
+#         ID,         X,         Y,         Z
+NODE,      0,     0.000,     0.000,     0.000
+NODE,      1,     0.500,     0.000,     0.000
+NODE,      2,     1.000,     0.000,     0.000
+NODE,      3,     1.500,     0.000,     0.000
+NODE,      4,     2.000,     0.000,     0.000
+NODE,      5,     2.500,     0.000,     0.000
+NODE,      6,     3.000,     0.000,     0.000
+NODE,      7,     3.500,     0.000,     0.000
+NODE,      8,     4.000,     0.000,     0.000
+NODE,      9,     0.000,     0.500,     0.000
+NODE,     10,     0.500,     0.500,     0.000
+NODE,     11,     1.000,     0.500,     0.000
+NODE,     12,     1.500,     0.500,     0.000
+NODE,     13,     2.000,     0.500,     0.000
+NODE,     14,     2.500,     0.500,     0.000
+NODE,     15,     3.000,     0.500,     0.000
+NODE,     16,     3.500,     0.500,     0.000
+NODE,     17,     4.000,     0.500,     0.000
+NODE,     18,     0.000,     1.000,     0.000
+NODE,     19,     0.500,     1.000,     0.000
+NODE,     20,     1.000,     1.000,     0.000
+NODE,     21,     1.500,     1.000,     0.000
+NODE,     22,     2.000,     1.000,     0.000
+NODE,     23,     2.500,     1.000,     0.000
+NODE,     24,     3.000,     1.000,     0.000
+NODE,     25,     3.500,     1.000,     0.000
+NODE,     26,     4.000,     1.000,     0.000
+NODE,     27,     0.000,     1.500,     0.000
+NODE,     28,     0.500,     1.500,     0.000
+NODE,     29,     1.000,     1.500,     0.000
+NODE,     30,     1.500,     1.500,     0.000
+NODE,     31,     2.000,     1.500,     0.000
+NODE,     32,     2.500,     1.500,     0.000
+NODE,     33,     3.000,     1.500,     0.000
+NODE,     34,     3.500,     1.500,     0.000
+NODE,     35,     4.000,     1.500,     0.000
+NODE,     36,     0.000,     2.000,     0.000
+NODE,     37,     0.500,     2.000,     0.000
+NODE,     38,     1.000,     2.000,     0.000
+NODE,     39,     1.500,     2.000,     0.000
+NODE,     40,     2.000,     2.000,     0.000
+NODE,     41,     2.500,     2.000,     0.000
+NODE,     42,     3.000,     2.000,     0.000
+NODE,     43,     3.500,     2.000,     0.000
+NODE,     44,     4.000,     2.000,     0.000
+#
+# --- SHELL ELEMENT(SHEL) ---
+#         ID,   PSEC,     N1,     N2,     N3,     N4
+SHEL,      0,      1,      0,      1,     10,      9
+SHEL,      1,      1,      1,      2,     11,     10
+SHEL,      2,      1,      2,      3,     12,     11
+SHEL,      3,      1,      3,      4,     13,     12
+SHEL,      4,      1,      4,      5,     14,     13
+SHEL,      5,      1,      5,      6,     15,     14
+SHEL,      6,      1,      6,      7,     16,     15
+SHEL,      7,      1,      7,      8,     17,     16
+SHEL,      8,      1,      9,     10,     19,     18
+SHEL,      9,      1,     10,     11,     20,     19
+SHEL,     10,      1,     11,     12,     21,     20
+SHEL,     11,      1,     12,     13,     22,     21
+SHEL,     12,      1,     13,     14,     23,     22
+SHEL,     13,      1,     14,     15,     24,     23
+SHEL,     14,      1,     15,     16,     25,     24
+SHEL,     15,      1,     16,     17,     26,     25
+SHEL,     16,      1,     18,     19,     28,     27
+SHEL,     17,      1,     19,     20,     29,     28
+SHEL,     18,      1,     20,     21,     30,     29
+SHEL,     19,      1,     21,     22,     31,     30
+SHEL,     20,      1,     22,     23,     32,     31
+SHEL,     21,      1,     23,     24,     33,     32
+SHEL,     22,      1,     24,     25,     34,     33
+SHEL,     23,      1,     25,     26,     35,     34
+SHEL,     24,      1,     27,     28,     37,     36
+SHEL,     25,      1,     28,     29,     38,     37
+SHEL,     26,      1,     29,     30,     39,     38
+SHEL,     27,      1,     30,     31,     40,     39
+SHEL,     28,      1,     31,     32,     41,     40
+SHEL,     29,      1,     32,     33,     42,     41
+SHEL,     30,      1,     33,     34,     43,     42
+SHEL,     31,      1,     34,     35,     44,     43
+#
+# --- CONSTRAINT(CONS) ---
+#    NODE ID,   TX,   TY,   TZ,   RX,   RY,   RZ
+CONS,      0,    1,    1,    1,    0,    0,    0
+CONS,      8,    0,    1,    1,    0,    0,    0
+CONS,      9,    1,    0,    1,    0,    0,    0
+CONS,     17,    0,    0,    1,    0,    0,    0
+CONS,     18,    1,    0,    1,    0,    0,    0
+CONS,     26,    0,    0,    1,    0,    0,    0
+CONS,     27,    1,    0,    1,    0,    0,    0
+CONS,     35,    0,    0,    1,    0,    0,    0
+CONS,     36,    1,    0,    1,    0,    0,    0
+CONS,     44,    0,    0,    1,    0,    0,    0
+#
+# --- GRAVITY LOAD(GLOD) ---
+#         LC,       GX,       GY,       GZ
+GLOD,      0,      0.0,      0.0, -9.80665
+#
+# --- SHELL SURFACE LOAD(SLOD) ---
+#         LC,   TRGT,     ID,    DIR,        P
+#                                       (kN/m2)
+#   TRGT: 0=SHEL id  1=PSEC id  2=all     DIR: 0=normal  1-3=global X,Y,Z  4-6=global, projected area
+SLOD,      1,      1,      1,      3,     -2.0
+#
+# --- LOAD CASE NAME(LNME) ---
+LNME,      0,      1, DL
+LNME,      1,      2, LL
+#
+# --- LOAD COMBINATION(LCMB) ---
+LCMB,      2,  DL+LL,    1.0,      0,    1.0,      1

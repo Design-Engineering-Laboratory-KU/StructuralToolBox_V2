@@ -1063,6 +1063,9 @@ namespace StbGrasshopper
             pManager.AddTextParameter("DAT", "DAT", "Output .dat path. Empty uses the temp folder.", GH_ParamAccess.item, string.Empty);
             pManager.AddBooleanParameter("Write", "Write", "Write the .dat file.", GH_ParamAccess.item, false);
             pManager.AddGenericParameter("Results", "R", "Optional parsed results to store in STb Model.", GH_ParamAccess.item);
+            // Added last so that files saved before shells existed keep their wiring.
+            pManager.AddParameter(new StbShellParameter(), "STb Shell", "Shell", "STB shells (meshes of shell elements).", GH_ParamAccess.list);
+            Params.Input[6].Optional = true;
             // Incomplete wiring is a warning (orange), not an error (red).
             Params.Input[0].Optional = true;
             Params.Input[1].Optional = true;
@@ -1089,10 +1092,11 @@ namespace StbGrasshopper
             da.GetData(3, ref datPath);
             da.GetData(4, ref write);
             StbModelGooUtil.TryGetResults(da, 5, out results);
+            var shells = StbShellGooUtil.GetShells(da, 6);
 
-            if (elements.Count == 0)
+            if (elements.Count == 0 && shells.Count == 0)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "At least one element is required.");
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "At least one element or shell is required.");
                 if (loads.Count == 0)
                 {
                     AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "No loads connected.");
@@ -1134,7 +1138,7 @@ namespace StbGrasshopper
             StbAssembleResult assembleResult;
             try
             {
-                assembleResult = StbModelAssembler.Assemble(elements, loads, supports, tolerance);
+                assembleResult = StbModelAssembler.Assemble(elements, loads, supports, tolerance, shells);
             }
             catch (InvalidOperationException ex)
             {
@@ -1179,6 +1183,7 @@ namespace StbGrasshopper
             model.Elements.AddRange(elements);
             model.Supports.AddRange(supports);
             model.Loads.AddRange(loads);
+            model.Shells.AddRange(shells);
             model.Results = results;
             model.DatText = assembleResult.Text;
             model.DatPath = writtenPath;

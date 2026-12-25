@@ -1,5 +1,7 @@
 # 要素剛性マトリックスの考え方
 
+> 式の全体と数値例は、理論マニュアル `docs/stiffness_matrix_theory.md`（PDF: `docs/stiffness_matrix_theory.pdf`）にまとめています。このメモはコードとの対応を追うためのもので、材端ばねのある部材を厳密な縮約で作り直す処理（`Elm1D.AssembleAll`）と、材端の軸ばねは、理論マニュアルの 5 章・6 章を見てください。
+
 本ドキュメントは、本プログラム（`classes/elm.py`）で構築している **1次元梁要素（`Elm1D`）** の剛性マトリックスが、どのような理論・考え方に基づいているかを整理したものです。
 
 実際の解析で使われているのは `mdl.Mdl.CalcElemMatrices()` から呼ばれる **`Elm1D.ElmStiffMX()`** です。

@@ -164,6 +164,7 @@ function showInMain() {
     kind: "pushover",
     nodes: view.nodes,
     elements: view.elements,
+    shellEdges: view.shell_edges || [],
     frameTimes: view.load_factor.map((_, i) => i),
     frames: decodeFloats(view.frames_b64),
     maxDisp: view.max_disp_m,

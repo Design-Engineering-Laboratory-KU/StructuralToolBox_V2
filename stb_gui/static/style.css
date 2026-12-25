@@ -1469,3 +1469,14 @@ html[data-native-menu] body.chart-docked .analysis-frame {
 html[data-native-menu] .analysis-frame {
   height: calc(100vh - 118px);
 }
+
+/* Legend of the shell result contour: same look as the displacement legend. */
+.viewport-shell-legend-value {
+  font-size: 13px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-theme="dark"] .viewport-shell-legend-value {
+  color: #e5e7eb;
+}

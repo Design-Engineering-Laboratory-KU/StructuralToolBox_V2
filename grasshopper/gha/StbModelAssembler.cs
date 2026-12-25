@@ -19,10 +19,13 @@ namespace StbGrasshopper
             IReadOnlyList<StbElementModel> elements,
             IReadOnlyList<StbLoadModel> loads,
             IReadOnlyList<StbSupportModel> supports,
-            double tolerance)
+            double tolerance,
+            IReadOnlyList<StbShellModel> shells = null)
         {
             var result = new StbAssembleResult();
-            if (elements == null || elements.Count == 0)
+            elements = elements ?? Array.Empty<StbElementModel>();
+            shells = shells ?? Array.Empty<StbShellModel>();
+            if (elements.Count == 0 && shells.Count == 0)
             {
                 return result;
             }
@@ -51,6 +54,43 @@ namespace StbGrasshopper
 
                 AssignMaterialId(element.Section.Material, materials, materialIds);
                 AssignSectionId(element.Section, sections, sectionIds, materials, materialIds);
+            }
+
+            // Plate sections: one PSEC per distinct (name, material, thickness, theta).
+            var plateSections = new List<StbShellModel>();
+            var plateSectionIds = new Dictionary<StbShellModel, int>(ReferenceEqualityComparer<StbShellModel>.Instance);
+            foreach (var shell in shells)
+            {
+                if (shell?.Mesh == null || shell.Mesh.Faces.Count == 0)
+                {
+                    continue;
+                }
+
+                if (shell.Material == null)
+                {
+                    throw new InvalidOperationException("Shell '" + shell.Name + "' has no material.");
+                }
+
+                AssignMaterialId(shell.Material, materials, materialIds);
+                StbShellModel same = null;
+                foreach (var existing in plateSections)
+                {
+                    if (existing.SameSection(shell, PropertyTolerance))
+                    {
+                        same = existing;
+                        break;
+                    }
+                }
+
+                if (same == null)
+                {
+                    plateSections.Add(shell);
+                    plateSectionIds[shell] = plateSections.Count;
+                }
+                else
+                {
+                    plateSectionIds[shell] = plateSectionIds[same];
+                }
             }
 
             var materialRecords = new List<string>();
@@ -102,13 +142,62 @@ namespace StbGrasshopper
                 }
             }
 
+            var plateSectionRecords = new List<string>();
+            foreach (var shell in plateSections)
+            {
+                plateSectionRecords.Add(shell.ToPsecRecord(plateSectionIds[shell], materialIds[shell.Material]));
+            }
+
+            // Shell elements: one node per topology vertex of each mesh, one SHEL per face.
+            // Nodes that coincide with frame nodes or with other meshes are merged below.
+            var nextShellId = 1;
+            var shellFaceOwner = new Dictionary<int, string>();
+            foreach (var shell in shells)
+            {
+                if (!plateSectionIds.TryGetValue(shell, out var psecId))
+                {
+                    continue;
+                }
+
+                var mesh = shell.Mesh;
+                var topology = mesh.TopologyVertices;
+                var vertexNode = new int[topology.Count];
+                for (var i = 0; i < topology.Count; i++)
+                {
+                    var meshVertices = topology.MeshVertexIndices(i);
+                    var point = meshVertices != null && meshVertices.Length > 0
+                        ? mesh.Vertices.Point3dAt(meshVertices[0])
+                        : new Point3d(topology[i]);
+                    vertexNode[i] = nextNodeId++;
+                    geometryRecords.Add(FormatNode(vertexNode[i], point));
+                }
+
+                foreach (var face in mesh.Faces)
+                {
+                    var a = vertexNode[topology.TopologyVertexIndex(face.A)];
+                    var b = vertexNode[topology.TopologyVertexIndex(face.B)];
+                    var c = vertexNode[topology.TopologyVertexIndex(face.C)];
+                    var record = "SHEL," + nextShellId + "," + psecId + "," + a + "," + b + "," + c;
+                    if (face.IsQuad)
+                    {
+                        record += "," + vertexNode[topology.TopologyVertexIndex(face.D)];
+                    }
+
+                    geometryRecords.Add(record);
+                    shellFaceOwner[nextShellId] = shell.Name;
+                    nextShellId++;
+                }
+            }
+
             var mergeResult = StbNodeMerger.MergeDuplicateNodes(geometryRecords, tolerance);
+            CheckShellFaces(mergeResult.Records, shellFaceOwner);
             result.UniqueNodeCount = mergeResult.UniqueNodeCount;
             result.MergedNodeCount = mergeResult.MergedNodeCount;
 
             var finalRecords = new List<string>();
             finalRecords.AddRange(materialRecords);
             finalRecords.AddRange(sectionRecords);
+            finalRecords.AddRange(plateSectionRecords);
             finalRecords.AddRange(mergeResult.Records);
             finalRecords.AddRange(jointRecords);
 
@@ -231,6 +320,48 @@ namespace StbGrasshopper
                         finalRecords.Add(load.ToAlodRecord(boundaryIds));
                         break;
 
+                    case StbLoadKind.ShellSurface:
+                        if (plateSections.Count == 0)
+                        {
+                            throw new InvalidOperationException(
+                                "Shell load LC" + load.LoadCase + " needs at least one STb Shell.");
+                        }
+
+                        if (load.ElementNames.Count == 0)
+                        {
+                            finalRecords.Add(StbShellRecords.SlodRecord(load.LoadCase, 2, null, load.ShellDirection, load.ShellPressure));
+                            break;
+                        }
+
+                        var loadedSections = new List<int>();
+                        foreach (var shellName in load.ElementNames)
+                        {
+                            var found = false;
+                            foreach (var shell in plateSections)
+                            {
+                                if (!string.Equals(shell.Name, shellName, StringComparison.Ordinal))
+                                {
+                                    continue;
+                                }
+
+                                found = true;
+                                var id = plateSectionIds[shell];
+                                if (!loadedSections.Contains(id))
+                                {
+                                    loadedSections.Add(id);
+                                    finalRecords.Add(StbShellRecords.SlodRecord(load.LoadCase, 1, id, load.ShellDirection, load.ShellPressure));
+                                }
+                            }
+
+                            if (!found)
+                            {
+                                throw new InvalidOperationException(
+                                    "Shell load LC" + load.LoadCase + " names shell '" + shellName + "', which is not connected.");
+                            }
+                        }
+
+                        break;
+
                     case StbLoadKind.MeshArea:
                         throw new InvalidOperationException(
                             "Area load from mesh LC" + load.LoadCase + " must be split into panels with StbMeshAreaLoads first.");
@@ -245,6 +376,32 @@ namespace StbGrasshopper
             finalRecords.AddRange(combinationRecords);
             result.Text = string.Join(Environment.NewLine, finalRecords) + Environment.NewLine;
             return result;
+        }
+
+        private static void CheckShellFaces(IReadOnlyList<string> records, IReadOnlyDictionary<int, string> owners)
+        {
+            foreach (var record in records)
+            {
+                if (!record.StartsWith("SHEL,", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var parts = record.Split(',');
+                var seen = new HashSet<string>();
+                for (var i = 3; i < parts.Length; i++)
+                {
+                    var field = parts[i].Trim();
+                    if (field.Length > 0 && !seen.Add(field))
+                    {
+                        int.TryParse(parts[1].Trim(), out var shellId);
+                        owners.TryGetValue(shellId, out var name);
+                        throw new InvalidOperationException(
+                            "Shell '" + name + "' has a mesh face whose corners coincide within the tolerance. "
+                            + "Remove degenerate faces (or lower the document tolerance).");
+                    }
+                }
+            }
         }
 
         private static void AssignMaterialId(

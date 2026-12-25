@@ -27,7 +27,7 @@ from dynamic import (
     NEWMARK_BETA, NEWMARK_GAMMA,
 )
 from nlsystem import NUM_FORCES, SPRING_WALL, SpringSystem, _StepFailure
-from solve import LARGE_SYSTEM_NNZ
+from solve import LARGE_SYSTEM_NNZ, sparse_lu
 
 MAX_ITERATIONS = 30
 MAX_CUTS = 8                  # a time step is halved at most this many times
@@ -87,7 +87,7 @@ class NonlinearDynamicSolve(SpringSystem, DynamicSolve):
             key = kt.tobytes()
             if lu is None or key != lu_key:
                 try:
-                    lu = splu(sp.csc_matrix(self._tangent(kt)))
+                    lu = sparse_lu(sp.csc_matrix(self._tangent(kt)))
                 except RuntimeError:
                     raise _StepFailure("the stiffness matrix is singular")
                 lu_key = key
@@ -215,6 +215,7 @@ class NonlinearDynamicSolve(SpringSystem, DynamicSolve):
             [s.wall_index if (s.kind == SPRING_WALL and s.wall_index is not None) else -1
              for s in res.springs], dtype=np.int64)
         self.initial_forces = f14_s if self.static_load_cases else None
+        self.initial_disp = np.asarray(T @ u_s).ravel()
         self.initial_wall_shear = None
         if self.static_load_cases and walls.n:
             q = walls.shear((T @ u_s).reshape(-1, 1), f14_s[:, :, None])[:, 0]
@@ -286,8 +287,7 @@ class NonlinearDynamicSolve(SpringSystem, DynamicSolve):
                 Keff = ((1.0 / (beta * h * h)) * M + (gamma / (beta * h)) * state["C"]
                         + self._tangent(kt_now)).tocsc()
                 try:
-                    lu = splu(Keff, permc_spec="MMD_AT_PLUS_A"
-                              if Keff.nnz > LARGE_SYSTEM_NNZ else "COLAMD")
+                    lu = sparse_lu(Keff)
                 except RuntimeError:
                     raise _StepFailure("the dynamic stiffness matrix is singular")
                 factors[key] = lu

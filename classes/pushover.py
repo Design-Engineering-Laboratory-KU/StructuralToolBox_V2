@@ -29,7 +29,7 @@ from nlsystem import (
     EJNT_COMPONENTS, SPRING_AXIAL, SPRING_EJNT, SPRING_KIND_NAMES, SPRING_WALL,
     SpringInfo, SpringSystem, _StepFailure,
 )
-from solve import Solve
+from solve import Solve, sparse_lu
 
 CONTROL_LOAD = 0
 CONTROL_DISP = 1
@@ -166,7 +166,7 @@ class PushoverSolve(SpringSystem, Solve):
             Kt = sp.bmat([[Kt, sp.csr_matrix(-q.reshape(-1, 1))],
                           [sp.csr_matrix(t.reshape(1, -1)), None]], format="csc")
         try:
-            return splu(Kt.tocsc())
+            return sparse_lu(Kt.tocsc())
         except RuntimeError:
             raise _StepFailure("the stiffness matrix is singular")
 

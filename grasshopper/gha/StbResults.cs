@@ -25,6 +25,9 @@ namespace StbGrasshopper
         public List<StbSectionProperties> Sections { get; } = new List<StbSectionProperties>();
         public List<StbNodeGeometry> Nodes { get; } = new List<StbNodeGeometry>();
         public List<StbElementGeometry> Elements { get; } = new List<StbElementGeometry>();
+        public List<StbShellGeometry> Shells { get; } = new List<StbShellGeometry>();
+        public List<ShellForce> ShellForces { get; } = new List<ShellForce>();
+        public List<ShellStress> ShellStresses { get; } = new List<ShellStress>();
 
         private Dictionary<(int LoadCase, int ElementId), List<ElementLoadSegment>> _loadSegmentLookup;
         private int _loadSegmentLookupCount = -1;

@@ -18,7 +18,7 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import ArpackError, LinearOperator, eigsh, splu
 
 import common
-from solve import DENSE_EIGEN_MAX_DOF, LARGE_SYSTEM_NNZ, Solve
+from solve import DENSE_EIGEN_MAX_DOF, LARGE_SYSTEM_NNZ, Solve, sparse_lu
 
 DEFAULT_NUM_MODES = 6
 
@@ -165,10 +165,7 @@ class ModalSolve(Solve):
 
         kG = kG.tocsc()
         try:
-            lu = splu(
-                kG,
-                permc_spec="MMD_AT_PLUS_A" if kG.nnz > LARGE_SYSTEM_NNZ else "COLAMD",
-            )
+            lu = sparse_lu(kG)
         except RuntimeError as ex:
             raise ValueError("Model stiffness matrix is singular: {0}".format(ex))
 

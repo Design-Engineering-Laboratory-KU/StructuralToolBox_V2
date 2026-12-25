@@ -76,6 +76,10 @@ stb pushover data/sample_pushover.dat -o tests/_tmp_out/sample_pushover.psh
 # nonlinear time history: the same command, when the model has nonlinear springs (SKEL, NLEJ, NLAX, NLWW)
 stb dynamic data/sample_pushover.dat -o tests/_tmp_out/sample_pushover.dyn
 
+# Shell elements (slabs, walls, plates, CLT panels): the same solve command
+stb solve data/sample_shell.dat -o tests/_tmp_out/sample_shell.out
+stb solve data/sample_clt.dat -o tests/_tmp_out/sample_clt.out
+
 # Parse input only (no solve)
 stb validate data/input01.dat -v
 
@@ -107,6 +111,8 @@ Open http://127.0.0.1:8765/ — drag to orbit, scroll to zoom. Main bar: model, 
 When the model has nonlinear springs (`SKEL` with `NLEJ`, `NLAX`, `NLWW`), **Response…** runs the nonlinear (elasto-plastic) time-history analysis: the static load cases are put on first, the springs follow their hysteresis rule (slip, bilinear, Takeda type), and the pane adds the options (keep elastic, P-Δ, tangent-stiffness damping), the table of the springs (ductility, time of yielding, largest force and deformation, cumulative and residual deformation) and their hysteresis loops in the chart, while the main view marks the yielded springs as the motion plays.
 
 **Pushover…** (増分…) runs the static elasto-plastic analysis by load increments (`stb pushover`) on the open model: choose the load cases put on first and the ones to increase, load or displacement control, the target, the number of steps and the P-Δ effect in a pane over the view. It shows the load factor – displacement curve (and storey shear – drift per level) with the steps at which springs yield, the table of the springs at the chosen step (force, deformation, ductility) and the yielding order, while the main view shows the deformed shape of the step, the yielded springs as dots coloured by the break point reached, and optionally the member-force diagram. It needs the nonlinear springs in the model file (`SKEL` with `NLEJ`, `NLAX` or `NLWW`); `data/sample_pushover.dat` is a small example. See [docs/input_format.md](docs/input_format.md#pushover-analysis-stb-pushover).
+
+**Shell elements** (`SHEL`: slabs, walls, plates, CLT panels) are drawn as faces. In the Results panel, **Shell result** colours them by a stress resultant (NX … QY) or a face stress (SX, SY, TXY, S1, S2, von Mises, top or bottom) of the chosen load case, with a legend; **Shell local axes** shows the x (red) and y (green) axes the results refer to. The elements come from the model file — the GUI does not mesh or edit them. `data/sample_shell.dat` (RC slab on a steel frame) and `data/sample_clt.dat` (5-layer CLT panel) are small examples. See [docs/input_format.md](docs/input_format.md#shell-elements-plates-walls-slabs) and the theory manual `docs/shell_element_theory.pdf`.
 
 **Modal…** (固有値…) runs the eigenvalue analysis (`stb modal`) on the open model and opens a pane over the view with the settings and the table of natural periods, participation factors and effective mass ratios. The mode shape of the row selected there is drawn in the main view over the ghosted model, animated at its natural period (or slowed down, for short periods), and is removed when the window is closed. The mass comes from the dead-load / seismic live-load cases (`LNME` TYPE 1 and 3) plus the masses added at nodes with `NMAS` records; see [docs/input_format.md](docs/input_format.md#eigenvalue-analysis-stb-modal).
 

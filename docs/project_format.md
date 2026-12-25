@@ -649,7 +649,7 @@ if project is not None:
 
 ```python
 from stb_engine import run_from_file
-from stb_engine.results import member_end_forces_global, support_reaction, membrane_shear_flow
+from stb_engine.results import member_end_forces_global, support_reaction, membrane_shear_flow, shell_resultants
 
 mdl, _text = run_from_file("model.dat")                  # 不安定なモデルは StbSolveError
 mdl, _text = run_from_file("model.dat", stability="warn")  # 安定の確認を警告にして続行
@@ -662,3 +662,4 @@ mdl, _text = run_from_file("model.dat", stability="warn")  # 安定の確認を�
 - 節点が部材の端に与える力がほしいときは `member_end_forces_global(e)`（全体座標）か `member_end_forces_local(e)`（部材座標）を使います。行は i 端の Fx, Fy, Fz, Mx, My, Mz、続いて j 端です。鉛直荷重を受ける梁なら、支える節点の Fz が正になります。
 - 支点反力は `n.reacts[添字, 成分]`（N, N·m。成分 0〜5 が Rx, Ry, Rz, Mx, My, Mz）、または `support_reaction(n, 添字)`。
 - 水平構面の膜要素のせん断は `m.dmems[i].mforces[2, 添字]`（N/m）、または `membrane_shear_flow(m.dmems[i], 添字)`。
+- シェル要素（`SHEL`）の断面力は `mdl.shells[i].forces[行, 添字]`、または `shell_resultants(mdl.shells[i], 添字)`。要素中心での値で、行 0〜7 が Nx, Ny, Nxy（N/m）、Mx, My, Mxy（N·m/m）、Qx, Qy（N/m）。要素の局所座標で、モーメントは上面（+z）引張が正です。応力は `classes/shell.py` の `face_stresses()`、`layer_stresses()` で求めます。

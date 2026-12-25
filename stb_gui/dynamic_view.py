@@ -8,7 +8,7 @@ import os
 
 import numpy as np
 
-from stb_gui.model_json import model_display_path, project_root, resolve_model_path
+from stb_gui.model_json import model_display_path, project_root, resolve_model_path, shell_edge_pairs
 
 # Shapes sent to the browser for the animation: enough for a smooth picture,
 # small enough to transfer.
@@ -311,6 +311,7 @@ def build_dynamic_view(path, waves, dt=None, duration=None, damping_type=1,
         "node_acc": {"XYZ"[c]: series(hist["acc"][:, c], 5) for c in range(3)},
         "nodes": [[n.id, float(n.x), float(n.y), float(n.z)] for n in nodes],
         "elements": [[index[e.n0.id], index[e.n1.id], e.id] for e in mdl.elms],
+        "shell_edges": shell_edge_pairs(mdl, index),
         # Member forces in kN and kNm, elements in the order of "elements".
         "forces": {
             "components": {name: [i, -1 if c is None else c, j]

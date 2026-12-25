@@ -25,7 +25,7 @@ from scipy.sparse.linalg import splu
 
 from modal import DIRECTION_NAMES, ModalResult, ModalSolve
 from nlsystem import NUM_FORCES
-from solve import LARGE_SYSTEM_NNZ, _FORCE_SIGN_FLAT, _FORCE_SIGN_VERT
+from solve import LARGE_SYSTEM_NNZ, _FORCE_SIGN_FLAT, _FORCE_SIGN_VERT, sparse_lu
 from wood_wall import WOOD_WALL_MODEL_EQ_BRACE
 
 NEWMARK_BETA = 0.25
@@ -146,6 +146,13 @@ class DynamicResult:
         self.wall_min = None
         self.wall_hist = {}          # id -> (steps + 1,)
 
+        # Shell elements (SHEL): the 8 stress resultants at the element centre,
+        # (Nx, Ny, Nxy, Mx, My, Mxy, Qx, Qy) as in the static result (SFRC).
+        self.shell_ids = []
+        self.shell_max = None        # (shells, 8) [N/m, Nm/m]
+        self.shell_min = None
+        self.shell_static = None     # (shells, 8), of the static load cases
+
         # Static forces of load cases x factors, to combine with the envelopes
         # (the response itself is that of the ground motion alone).
         self.static_load_cases = {}  # {load case: factor}
@@ -240,6 +247,38 @@ class ElemForceRecovery:
         half = self.half[:, None]
         f[:, 12, :] = f[:, 4, :] + f[:, 2, :] * half
         f[:, 13, :] = f[:, 5, :] - f[:, 1, :] * half
+        return f
+
+
+class ShellForceRecovery:
+    """Stress resultants at the centre of all shell elements from displacements.
+
+    Same 8 values and local axes as the static result (SFRC). The shell
+    elements are elastic in every analysis, so this is exact for the nonlinear
+    time history as well.
+    """
+
+    def __init__(self, _mdl, _ndof):
+        shells = list(getattr(_mdl, "shells", None) or [])
+        self.n = len(shells)
+        self.ids = [s.id for s in shells]
+        self.parts = []              # (rows into the result, dofs, operator)
+        if not shells:
+            return
+        row = {id(s): k for k, s in enumerate(shells)}
+        for b in _mdl.ShellBatches():
+            rows = np.array([row[id(s)] for s in b.shells], dtype=np.int64)
+            B = b.center_rows()                              # (n, 8, 6nn)
+            op = np.empty_like(B)
+            op[:, 0:6] = np.einsum("kij,kjm->kim", b.ABD, B[:, 0:6])
+            op[:, 6:8] = np.einsum("kij,kjm->kim", b.S, B[:, 6:8])
+            self.parts.append((rows, b.dofs(_ndof), op))
+
+    def forces(self, _u_full):
+        """(shells, 8, k) stress resultants for displacements (full DOF, k)."""
+        f = np.zeros((self.n, 8, _u_full.shape[1]), dtype=np.float64)
+        for rows, dofs, op in self.parts:
+            f[rows] = np.matmul(op, _u_full[dofs, :])
         return f
 
 
@@ -542,10 +581,7 @@ class DynamicSolve(ModalSolve):
         def factorize(Kt):
             Keff = (a0 * M + a1 * C + Kt).tocsc()
             try:
-                return splu(
-                    Keff,
-                    permc_spec="MMD_AT_PLUS_A" if Keff.nnz > LARGE_SYSTEM_NNZ else "COLAMD",
-                )
+                return sparse_lu(Keff)
             except RuntimeError as ex:
                 raise ValueError("Dynamic stiffness matrix is singular: {0}".format(ex))
 
@@ -674,10 +710,16 @@ class _PostProcessor:
         self.buf_c = np.zeros((n_spr, POST_CHUNK)) if n_spr else None
         self.initial_forces = getattr(solver, "initial_forces", None)
         self.initial_wall_shear = getattr(solver, "initial_wall_shear", None)
+        self.initial_disp = getattr(solver, "initial_disp", None)   # full DOF
         res.elem_ids = list(self.recovery.ids)
         ne = self.recovery.n
         res.elem_max = np.full((ne, NUM_FORCES), -np.inf)
         res.elem_min = np.full((ne, NUM_FORCES), np.inf)
+
+        self.shells = ShellForceRecovery(mdl, solver.ndof)
+        res.shell_ids = list(self.shells.ids)
+        res.shell_max = np.full((self.shells.n, 8), -np.inf)
+        res.shell_min = np.full((self.shells.n, 8), np.inf)
 
         self.walls = WallShearRecovery(mdl, self.recovery.ids, solver.ndof)
         res.wall_ids = list(self.walls.ids)
@@ -804,7 +846,8 @@ class _PostProcessor:
     def finish(self):
         self.flush()
         res = self.res
-        for arr in (res.elem_max, res.elem_min, res.wall_max, res.wall_min):
+        for arr in (res.elem_max, res.elem_min, res.wall_max, res.wall_min,
+                    res.shell_max, res.shell_min):
             if arr.size:
                 arr[~np.isfinite(arr)] = 0.0
         if self.initial_forces is not None:
@@ -812,6 +855,10 @@ class _PostProcessor:
             res.static_load_cases = dict(self.static_load_cases)
             res.elem_static = self.initial_forces
             res.wall_static = self.initial_wall_shear
+            if self.shells.n:
+                # Centre resultants follow from the displacements alone.
+                u0 = np.asarray(self.initial_disp, dtype=np.float64).reshape(-1, 1)
+                res.shell_static = self.shells.forces(u0)[:, :, 0]
         elif self.static_load_cases:
             self._static_part()
 
@@ -837,6 +884,8 @@ class _PostProcessor:
         res.static_load_cases = dict(self.static_load_cases)
         res.elem_static = forces
         res.wall_static = self.walls.shear(u, forces[:, :, None])[:, 0]
+        if self.shells.n:
+            res.shell_static = self.shells.forces(u)[:, :, 0]
 
     def _full(self, x):
         if self.T is not None:
@@ -873,6 +922,11 @@ class _PostProcessor:
         if F.shape[0]:
             np.maximum(res.elem_max, np.max(F, axis=2), out=res.elem_max)
             np.minimum(res.elem_min, np.min(F, axis=2), out=res.elem_min)
+
+        if self.shells.n:
+            Fs = self.shells.forces(U)
+            np.maximum(res.shell_max, np.max(Fs, axis=2), out=res.shell_max)
+            np.minimum(res.shell_min, np.min(Fs, axis=2), out=res.shell_min)
 
         for nid, cid in self.hist_nodes:
             h = res.node_hist[nid]
@@ -1121,6 +1175,39 @@ def FormatDynamicResults(_mdl, _histories=True):
         lns += force_rows((("ESTA", res.elem_static),
                            ("ECMX", res.elem_static + res.elem_max),
                            ("ECMN", res.elem_static + res.elem_min)))
+
+    if res.shell_ids:
+        shell_order = np.argsort(np.asarray(res.shell_ids))
+        shell_names = "         NX,         NY,        NXY,         MX,         MY,        MXY,         QX,         QY"
+        shell_units = "     (kN/m)     (kN/m)     (kN/m)    (kNm/m)    (kNm/m)    (kNm/m)     (kN/m)     (kN/m)"
+
+        def shell_rows(blocks):
+            out = ""
+            for k in shell_order:
+                for tag, arr in blocks:
+                    out += ",".join([tag, "{0:>6}".format(res.shell_ids[k])]
+                                    + ["{0:11.4e}".format(v * 1e-3) for v in arr[k]]) + "\n"
+            return out + "\n"
+
+        lns += "# --- SHELL STRESS RESULTANT ENVELOPE (SMAX, SMIN) ---\n"
+        lns += ("#   Change of the resultants from the state under the static load cases.\n"
+                if res.nonlinear else
+                "#   Resultants of the ground motion alone.\n")
+        lns += "#   At the element centre, in the local axes, same signs as the static result (SFRC).\n"
+        lns += "#   The shell elements stay elastic. Each value is the largest (smallest) over time,\n"
+        lns += "#   not at one common time\n"
+        lns += "#   SHEL," + shell_names + "\n"
+        lns += "#        " + shell_units + "\n"
+        lns += shell_rows((("SMAX", res.shell_max), ("SMIN", res.shell_min)))
+        if res.shell_static is not None:
+            lns += "# --- SHELL STRESS RESULTANT WITH STATIC LOADS (SSTA, SCMX, SCMN) ---\n"
+            lns += "#   SSTA: static resultants of " + static + "\n"
+            lns += "#   SCMX = SSTA + SMAX,  SCMN = SSTA + SMIN\n"
+            lns += "#   SHEL," + shell_names + "\n"
+            lns += "#        " + shell_units + "\n"
+            lns += shell_rows((("SSTA", res.shell_static),
+                               ("SCMX", res.shell_static + res.shell_max),
+                               ("SCMN", res.shell_static + res.shell_min)))
 
     if res.wall_ids:
         wall_order = np.argsort(np.asarray(res.wall_ids))

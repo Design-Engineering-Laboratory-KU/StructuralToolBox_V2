@@ -17,5 +17,6 @@ from stb_engine.results import (
     member_end_forces_global,
     member_end_forces_local,
     membrane_shear_flow,
+    shell_resultants,
     support_reaction,
 )

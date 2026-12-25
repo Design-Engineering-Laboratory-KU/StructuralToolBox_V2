@@ -23,6 +23,8 @@ const COLORS = {
   deform: 0x4E8AC6,
   membraneFill: 0x9e9e9e,
   membraneEdge: 0x616161,
+  shellFill: 0x7f9fbf,
+  shellEdge: 0x4b5d70,
   woodWallFill: 0x8e8e8e,
   woodWallEdge: 0x525252,
   nodeLabel: 0x000000,
@@ -60,6 +62,9 @@ const ALPHA = {
   elementGhost: 0.18,
   membraneFill: 0.32,
   membraneEdge: 0.9,
+  shellFill: 0.45,
+  shellContour: 0.95,
+  shellEdge: 0.9,
   woodWallFill: 0.35,
   woodWallEdge: 0.9,
   opaque: 1.0,
@@ -148,6 +153,10 @@ const RESULTS_DISPLAY_DEFAULTS = {
   sectionSolids: false,
   membrane: true,
   membraneEdge: true,
+  shell: true,
+  shellEdge: true,
+  shellAxes: false,
+  shellResult: "",
   woodWall: true,
   woodWallEdge: true,
   colocated: false,
@@ -239,6 +248,20 @@ const el = {
   btnExportSectionSolidsDxf: document.getElementById("btnExportSectionSolidsDxf"),
   chkMembrane: document.getElementById("chkMembrane"),
   chkMembraneEdge: document.getElementById("chkMembraneEdge"),
+  chkShell: document.getElementById("chkShell"),
+  chkShellEdge: document.getElementById("chkShellEdge"),
+  chkShellAxes: document.getElementById("chkShellAxes"),
+  shellResult: document.getElementById("shellResult"),
+  shellDisplayRow: document.getElementById("shellDisplayRow"),
+  shellResultRow: document.getElementById("shellResultRow"),
+  shellAxesRow: document.getElementById("shellAxesRow"),
+  shellLegendOverlay: document.getElementById("shellLegendOverlay"),
+  shellLegendTitle: document.getElementById("shellLegendTitle"),
+  shellLegendLc: document.getElementById("shellLegendLc"),
+  shellLegendMax: document.getElementById("shellLegendMax"),
+  shellLegendMin: document.getElementById("shellLegendMin"),
+  shellLegendBar: document.getElementById("shellLegendBar"),
+  shellLegendTicks: document.getElementById("shellLegendTicks"),
   chkWoodWall: document.getElementById("chkWoodWall"),
   chkWoodWallEdge: document.getElementById("chkWoodWallEdge"),
   chkColocated: document.getElementById("chkColocated"),
@@ -526,6 +549,7 @@ const THEME_RENDER_COLORS = {
     element: 0x333333,
     node: 0x333333,
     membraneEdge: 0x616161,
+    shellEdge: 0x4b5d70,
     woodWallEdge: 0x525252,
     nodeLabel: 0x000000,
     supportOutline: "#000000",
@@ -535,6 +559,7 @@ const THEME_RENDER_COLORS = {
     element: 0xc9cdd3,
     node: 0xe5e7eb,
     membraneEdge: 0xcdd5df,
+    shellEdge: 0xb4c4d6,
     woodWallEdge: 0xd5dde7,
     nodeLabel: 0xe5e7eb,
     supportOutline: "#cbd5e1",
@@ -3679,6 +3704,10 @@ function updateViewerInfoOverlay(model) {
     const nmem = model.membrane_elements ? model.membrane_elements.length : 0;
     displayLines.push("diaphragm members (" + nmem + ")");
   }
+  if (shellShown() && model.shells && model.shells.length > 0) {
+    const comp = shellResultIndex(model);
+    displayLines.push("shell elements" + (comp >= 0 ? " " + SHELL_RESULTS[comp][0] : ""));
+  }
   if (woodWallShown()) {
     const nwrw = model.wood_rated_walls ? model.wood_rated_walls.length : 0;
     displayLines.push("wood walls (" + nwrw + ")");
@@ -3697,6 +3726,11 @@ function updateViewerInfoOverlay(model) {
   }
 
   const lines = [];
+  // Lines of the input file that were skipped because of their record name.
+  const skipped = (model.input_warnings || []).filter((w) => w.startsWith("Unknown record"));
+  if (skipped.length > 0) {
+    lines.push("[Warnings]", ...skipped, "");
+  }
   if (displayLines.length > 0) {
     lines.push("[Display]", ...displayLines, "");
   }
@@ -3731,6 +3765,7 @@ function updateViewerInfoOverlay(model) {
     "nodes: " + (model.nodes ? model.nodes.length : 0),
     "elements: " + (model.elements ? model.elements.length : 0),
   );
+  if (model.shells && model.shells.length > 0) lines.push("shells: " + model.shells.length);
   if (isAdvancedGui()) {
     lines.push(
       "Diaphragm members: " + (model.membrane_elements ? model.membrane_elements.length : 0),
@@ -5323,6 +5358,20 @@ function buildModelSceneInner(model) {
     });
   }
 
+  syncShellControls(model, complete);
+  drawShellElements(model, {
+    lc,
+    defFac,
+    deformed,
+    nm,
+    group: modelGroup,
+    span,
+    complete,
+    dispRange: showDispContour ? dispDisplayRange : null,
+    dispComponent,
+    ghost: modeShapeShown,
+  });
+
   if (showWoodWall) {
     drawWoodRatedWalls(model, {
       lc,
@@ -6183,6 +6232,220 @@ function drawMembraneElements(model, opts) {
       Math.max(elementLineWidthPx() * 0.85, 0.5),
       ALPHA.membraneEdge
     );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Shell elements (SHEL): faces, the deformed surface and a result contour.
+// model.shells[].results[lc] holds 20 values at the element centre, in the
+// order of SHELL_RESULTS.
+
+const SHELL_RESULTS = [
+  ["NX", "kN/m"], ["NY", "kN/m"], ["NXY", "kN/m"],
+  ["MX", "kNm/m"], ["MY", "kNm/m"], ["MXY", "kNm/m"],
+  ["QX", "kN/m"], ["QY", "kN/m"],
+  ["SX top", "N/mm2"], ["SY top", "N/mm2"], ["TXY top", "N/mm2"],
+  ["S1 top", "N/mm2"], ["S2 top", "N/mm2"], ["von Mises top", "N/mm2"],
+  ["SX bottom", "N/mm2"], ["SY bottom", "N/mm2"], ["TXY bottom", "N/mm2"],
+  ["S1 bottom", "N/mm2"], ["S2 bottom", "N/mm2"], ["von Mises bottom", "N/mm2"],
+];
+
+function shellShown() {
+  return !el.chkShell || el.chkShell.checked;
+}
+
+// Index of the result to contour, or -1.
+function shellResultIndex(model) {
+  if (!el.shellResult || el.shellResult.value === "") return -1;
+  if (!model || !analysisComplete(model) || !shellShown()) return -1;
+  const k = parseInt(el.shellResult.value, 10);
+  return k >= 0 && k < SHELL_RESULTS.length ? k : -1;
+}
+
+function syncShellControls(model, complete) {
+  const has = !!(model && model.shells && model.shells.length > 0);
+  if (el.shellDisplayRow) el.shellDisplayRow.hidden = !has;
+  if (el.shellResultRow) el.shellResultRow.hidden = !has;
+  if (el.shellAxesRow) el.shellAxesRow.hidden = !has;
+  if (el.chkShellEdge) el.chkShellEdge.disabled = !shellShown();
+  if (el.shellResult) el.shellResult.disabled = !(has && complete && shellShown());
+}
+
+function formatShellValue(v) {
+  const a = Math.abs(v);
+  if (a < 1e-9) return "0";
+  if (a >= 1000) return v.toFixed(0);
+  if (a >= 100) return v.toFixed(1);
+  if (a >= 1) return v.toFixed(2);
+  return v.toPrecision(3);
+}
+
+function updateShellLegend(comp, range, lc) {
+  const box = el.shellLegendOverlay;
+  if (!box) return;
+  if (comp < 0 || !range) {
+    box.classList.remove("visible");
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  box.classList.add("visible");
+  // Beside the displacement legend when both are shown.
+  const dispShown = el.dispLegendOverlay && !el.dispLegendOverlay.hidden;
+  box.style.right = dispShown ? "180px" : "";
+  el.shellLegendTitle.textContent = SHELL_RESULTS[comp][0] + " (" + SHELL_RESULTS[comp][1] + ")";
+  el.shellLegendLc.textContent = lcDisplayName(lc);
+  el.shellLegendMax.textContent = "max " + formatShellValue(range.max);
+  el.shellLegendMin.textContent = "min " + formatShellValue(range.min);
+  el.shellLegendBar.style.background = dispContourGradientCss();
+  el.shellLegendTicks.replaceChildren();
+  for (const frac of DISP_CONTOUR_TICK_FRACTIONS) {
+    const tick = document.createElement("div");
+    tick.className = "viewport-disp-legend-tick";
+    tick.style.bottom = (frac * 100) + "%";
+    const label = document.createElement("span");
+    label.className = "viewport-disp-legend-tick-label";
+    label.textContent = formatShellValue(range.min + frac * (range.max - range.min));
+    const line = document.createElement("span");
+    line.className = "viewport-disp-legend-tick-line";
+    line.setAttribute("aria-hidden", "true");
+    tick.append(label, line);
+    el.shellLegendTicks.append(tick);
+  }
+}
+
+function drawShellElements(model, opts) {
+  const { lc, defFac, deformed, nm, group } = opts;
+  const items = model.shells || [];
+  const comp = items.length ? shellResultIndex(model) : -1;
+  if (!items.length || !shellShown()) {
+    updateShellLegend(-1, null, lc);
+    return;
+  }
+  const lcKey = String(lc);
+  const showEdge = !el.chkShellEdge || el.chkShellEdge.checked;
+
+  // Range of the contoured result over the shells.
+  let range = null;
+  if (comp >= 0) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const s of items) {
+      const r = s.results && s.results[lcKey];
+      if (!r) continue;
+      if (r[comp] < lo) lo = r[comp];
+      if (r[comp] > hi) hi = r[comp];
+    }
+    if (isFinite(lo)) {
+      if (hi - lo < 1e-12 * Math.max(1, Math.abs(hi))) hi = lo + 1e-12 * Math.max(1, Math.abs(hi));
+      range = { min: lo, max: hi };
+    }
+  }
+  updateShellLegend(range ? comp : -1, range, lc);
+
+  const colored = !!range || !!opts.dispRange;
+  const fillPos = [];
+  const fillCol = [];
+  const edgePts = [];
+  const ghostPts = [];
+  const axisX = [];
+  const axisY = [];
+  const showAxes = !!(el.chkShellAxes && el.chkShellAxes.checked);
+  const seen = new Set();
+  const tmp = new THREE.Color();
+
+  for (const s of items) {
+    const ns = s.nodes.map(function (id) { return nm[id]; });
+    if (ns.some(function (n) { return !n; })) continue;
+    const pts = ns.map(function (n) { return nodePosition(n, model, lc, defFac, deformed); });
+    let cols = null;
+    if (range) {
+      const r = s.results && s.results[lcKey];
+      const c = dispContourColor(r ? dispContourT(r[comp], range) : 0);
+      cols = pts.map(function () { return c; });
+    } else if (opts.dispRange) {
+      cols = ns.map(function (n) {
+        return dispContourColor(dispContourT(nodeDispValue(n, lc, opts.dispComponent), opts.dispRange)).clone();
+      });
+    }
+    const tris = pts.length === 4 ? [[0, 1, 2], [0, 2, 3]] : [[0, 1, 2]];
+    for (const tri of tris) {
+      for (const k of tri) {
+        fillPos.push(pts[k].x, pts[k].y, pts[k].z);
+        if (cols) fillCol.push(cols[k].r, cols[k].g, cols[k].b);
+      }
+    }
+    for (let k = 0; k < pts.length; k++) {
+      const a = s.nodes[k];
+      const b = s.nodes[(k + 1) % pts.length];
+      const key = a < b ? a + ":" + b : b + ":" + a;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const p = pts[k];
+      const q = pts[(k + 1) % pts.length];
+      edgePts.push(p.x, p.y, p.z, q.x, q.y, q.z);
+      if (deformed) {
+        const p0 = nodePosition(ns[k], model, lc, defFac, false);
+        const q0 = nodePosition(ns[(k + 1) % pts.length], model, lc, defFac, false);
+        ghostPts.push(p0.x, p0.y, p0.z, q0.x, q0.y, q0.z);
+      }
+    }
+    if (showAxes && s.ex && s.ey && s.center) {
+      const len = 0.3 * Math.sqrt(Math.max(s.area || 0, 1e-12));
+      const c = new THREE.Vector3(0, 0, 0);
+      for (const p of pts) c.add(p);
+      c.multiplyScalar(1 / pts.length);
+      const ex = new THREE.Vector3(s.ex[0], s.ex[1], s.ex[2]);
+      const ey = new THREE.Vector3(s.ey[0], s.ey[1], s.ey[2]);
+      axisX.push(c.x, c.y, c.z, c.x + ex.x * len, c.y + ex.y * len, c.z + ex.z * len);
+      axisY.push(c.x, c.y, c.z, c.x + ey.x * len, c.y + ey.y * len, c.z + ey.z * len);
+    }
+  }
+  if (fillPos.length === 0) return;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(fillPos, 3));
+  let mat;
+  if (colored) {
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(fillCol, 3));
+    mat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: ALPHA.shellContour,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+  } else {
+    tmp.setHex(deformed ? COLORS.deform : COLORS.shellFill);
+    mat = new THREE.MeshBasicMaterial({
+      color: tmp,
+      transparent: true,
+      opacity: opts.ghost ? ALPHA.shellFill * 0.4 : ALPHA.shellFill,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+  }
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 4;
+  group.add(mesh);
+
+  const lineW = Math.max(elementLineWidthPx() * 0.7, 0.5);
+  if (ghostPts.length > 0 && showEdge) {
+    addWideLineSegmentsFromPts(ghostPts, COLORS.shellEdge, group, 5, lineW, ALPHA.elementGhost);
+  }
+  if (showEdge) {
+    addWideLineSegmentsFromPts(
+      edgePts,
+      deformed && !colored ? COLORS.deform : COLORS.shellEdge,
+      group,
+      5,
+      lineW,
+      opts.ghost ? ALPHA.elementGhost : ALPHA.shellEdge
+    );
+  }
+  if (axisX.length > 0) {
+    addWideLineSegmentsFromPts(axisX, 0xd04040, group, 6, 1.5, ALPHA.opaque);
+    addWideLineSegmentsFromPts(axisY, 0x30a050, group, 6, 1.5, ALPHA.opaque);
   }
 }
 
@@ -10539,6 +10802,22 @@ function rebuildModalOverlay() {
       }
     }
   }
+  // Shell element edges move with the shape as well.
+  if (shellShown()) {
+    for (const pair of o.data.shellEdges || []) {
+      for (let c = 0; c < 2; c++) {
+        const n = nodes[pair[c]];
+        base.push(n[1], n[2], n[3]);
+        if (frames) {
+          disp.push(0, 0, 0);
+          lineNode.push(pair[c]);
+        } else {
+          const d = shape[pair[c]];
+          disp.push(d[0], d[1], d[2]);
+        }
+      }
+    }
+  }
   o.lineNode = frames ? new Int32Array(lineNode) : null;
   o.pointNode = null;
   o.lastFrame = -1;
@@ -11020,6 +11299,7 @@ function showResponseOverlay(path, data, opts) {
   modalOverlay.data = {
     nodes: JSON.parse(JSON.stringify(data.nodes)),
     elements: JSON.parse(JSON.stringify(data.elements)),
+    shellEdges: JSON.parse(JSON.stringify(data.shellEdges || data.shell_edges || [])),
     frameTimes: Array.from(data.frameTimes),
     // Copied into this window: the response window may close.
     frames: Float32Array.from(data.frames),
@@ -11106,6 +11386,7 @@ function showModalOverlay(path, data, opts) {
   // Copy: the data comes from the eigenvalue window, which may close.
   modalOverlay.data = JSON.parse(JSON.stringify({
     nodes: data.nodes, elements: data.elements, shapes: data.shapes, modes: data.modes,
+    shellEdges: data.shellEdges || data.shell_edges || [],
   }));
   modalOverlay.path = String(path || "");
   applyModalOverlayOptions(opts);
@@ -12415,6 +12696,13 @@ if (el.chkSectionSolids) {
 if (el.btnExportSectionSolidsDxf) {
   el.btnExportSectionSolidsDxf.addEventListener("click", exportSectionSolidsDxf);
 }
+for (const control of [el.chkShell, el.chkShellEdge, el.chkShellAxes, el.shellResult]) {
+  if (!control) continue;
+  control.addEventListener("change", () => {
+    onResultsDisplayChanged();
+    if (currentModel) rebuildScene();
+  });
+}
 if (el.chkMembrane) {
   el.chkMembrane.addEventListener("change", () => {
     onResultsDisplayChanged();
@@ -12486,6 +12774,10 @@ function readDisplayPrefsFromUi() {
   displayPrefs.material = !!(el.chkMaterial && el.chkMaterial.checked);
   displayPrefs.section = !!(el.chkSection && el.chkSection.checked);
   displayPrefs.sectionSolids = !!(el.chkSectionSolids && el.chkSectionSolids.checked);
+  displayPrefs.shell = !el.chkShell || el.chkShell.checked;
+  displayPrefs.shellEdge = !el.chkShellEdge || el.chkShellEdge.checked;
+  displayPrefs.shellAxes = !!(el.chkShellAxes && el.chkShellAxes.checked);
+  displayPrefs.shellResult = el.shellResult ? el.shellResult.value : "";
   displayPrefs.membrane = !!(el.chkMembrane && el.chkMembrane.checked);
   displayPrefs.membraneEdge = !!(el.chkMembraneEdge && el.chkMembraneEdge.checked);
   displayPrefs.woodWall = !!(el.chkWoodWall && el.chkWoodWall.checked);
@@ -12524,6 +12816,10 @@ function applyDisplayPrefsToUi() {
   if (el.chkMaterial) el.chkMaterial.checked = !!displayPrefs.material;
   if (el.chkSection) el.chkSection.checked = !!displayPrefs.section;
   if (el.chkSectionSolids) el.chkSectionSolids.checked = !!displayPrefs.sectionSolids;
+  if (el.chkShell) el.chkShell.checked = displayPrefs.shell !== false;
+  if (el.chkShellEdge) el.chkShellEdge.checked = displayPrefs.shellEdge !== false;
+  if (el.chkShellAxes) el.chkShellAxes.checked = !!displayPrefs.shellAxes;
+  if (el.shellResult) el.shellResult.value = displayPrefs.shellResult || "";
   if (el.chkMembrane) el.chkMembrane.checked = !!displayPrefs.membrane;
   if (el.chkMembraneEdge) el.chkMembraneEdge.checked = !!displayPrefs.membraneEdge;
   if (el.chkWoodWall) el.chkWoodWall.checked = !!displayPrefs.woodWall;
@@ -12583,6 +12879,10 @@ function loadDisplayPrefs() {
     if (typeof st.material === "boolean") displayPrefs.material = st.material;
     if (typeof st.section === "boolean") displayPrefs.section = st.section;
     if (typeof st.sectionSolids === "boolean") displayPrefs.sectionSolids = st.sectionSolids;
+    if (typeof st.shell === "boolean") displayPrefs.shell = st.shell;
+    if (typeof st.shellEdge === "boolean") displayPrefs.shellEdge = st.shellEdge;
+    if (typeof st.shellAxes === "boolean") displayPrefs.shellAxes = st.shellAxes;
+    if (typeof st.shellResult === "string") displayPrefs.shellResult = st.shellResult;
     if (typeof st.membrane === "boolean") displayPrefs.membrane = st.membrane;
     if (typeof st.membraneEdge === "boolean") displayPrefs.membraneEdge = st.membraneEdge;
     if (typeof st.woodWall === "boolean") displayPrefs.woodWall = st.woodWall;
@@ -12738,6 +13038,7 @@ function applyRenderTheme(theme) {
   COLORS.element = palette.element;
   COLORS.node = palette.node;
   COLORS.membraneEdge = palette.membraneEdge;
+  COLORS.shellEdge = palette.shellEdge;
   COLORS.woodWallEdge = palette.woodWallEdge;
   COLORS.nodeLabel = palette.nodeLabel;
   if (scene) {

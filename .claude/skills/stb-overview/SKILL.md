@@ -16,7 +16,7 @@ description: Structural Toolbox の全体構成（classes / stb_engine / stb_cli
 
 | 場所 | 役割 |
 | --- | --- |
-| `classes/` | FEM 本体。`io.py`（`ReadLines` / `RegisterResultData`）、`mdl.py`（`Mdl`）、`solve.py`、`elm.py`、`modal.py`（固有値）、`dynamic.py`（時刻歴応答）、`pushover.py` と `nlspring.py` / `nlsystem.py`（荷重増分・非線形ばねと履歴則）、`nldynamic.py`（弾塑性の時刻歴応答） |
+| `classes/` | FEM 本体。`io.py`（`ReadLines` / `RegisterResultData`）、`mdl.py`（`Mdl`）、`solve.py`、`elm.py`、`shell.py`（シェル要素）、`modal.py`（固有値）、`dynamic.py`（時刻歴応答）、`pushover.py` と `nlspring.py` / `nlsystem.py`（荷重増分・非線形ばねと履歴則）、`nldynamic.py`（弾塑性の時刻歴応答） |
 | `stb_engine/` | 薄い公開 API。`parse_input`, `solve_model`, `format_results`, `run_from_file`, `modal_model`, `dynamic_model`, `pushover_model` |
 | `stb_cli/` | `stb` コマンド。`main.py`（共通）と `full_commands.py`（Full 版のみ） |
 | `stb_gui/` | FastAPI + Three.js。`server.py`, `model_json.py`, `static/` |

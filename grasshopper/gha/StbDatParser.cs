@@ -28,8 +28,18 @@ namespace StbGrasshopper
             out List<StbNodeGeometry> nodes,
             out List<StbElementGeometry> elements)
         {
+            ReadGeometry(datPath, out nodes, out elements, out _);
+        }
+
+        public static void ReadGeometry(
+            string datPath,
+            out List<StbNodeGeometry> nodes,
+            out List<StbElementGeometry> elements,
+            out List<StbShellGeometry> shells)
+        {
             nodes = new List<StbNodeGeometry>();
             elements = new List<StbElementGeometry>();
+            shells = new List<StbShellGeometry>();
 
             if (string.IsNullOrWhiteSpace(datPath) || !File.Exists(datPath))
             {
@@ -63,6 +73,28 @@ namespace StbGrasshopper
                     if (TryParseElement(parts, out var element))
                     {
                         elements.Add(element);
+                    }
+                }
+                else if (record == "SHEL" && parts.Length >= 6)
+                {
+                    // SHEL, ID, PSEC, N1, N2, N3, N4 (N4 blank or negative: triangle)
+                    if (int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var shellId)
+                        && int.TryParse(parts[2].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var psecId))
+                    {
+                        var shell = new StbShellGeometry { ShellId = shellId, PlateSectionId = psecId };
+                        for (var i = 3; i < parts.Length && i <= 6; i++)
+                        {
+                            if (int.TryParse(parts[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var nodeId)
+                                && (i < 6 || nodeId >= 0))
+                            {
+                                shell.NodeIds.Add(nodeId);
+                            }
+                        }
+
+                        if (shell.NodeIds.Count >= 3)
+                        {
+                            shells.Add(shell);
+                        }
                     }
                 }
             }

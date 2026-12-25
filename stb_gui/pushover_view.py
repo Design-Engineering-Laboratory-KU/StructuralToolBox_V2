@@ -9,7 +9,7 @@ import os
 import numpy as np
 
 from stb_gui.dynamic_view import FORCE_COMPONENTS, parse_static_load_cases
-from stb_gui.model_json import model_display_path, resolve_model_path
+from stb_gui.model_json import model_display_path, resolve_model_path, shell_edge_pairs
 
 # The last result, so that saving the .psh text and fetching the forces of a
 # component do not run the analysis again.
@@ -211,6 +211,7 @@ def build_pushover_view(path, static_lc="", lateral_lc="", control=1, target=Non
         "max_disp_m": float(np.max(np.abs(res.disps[:, :, 0:3]))),
         "nodes": [[n.id, float(n.x), float(n.y), float(n.z)] for n in nodes],
         "elements": [[index[e.n0.id], index[e.n1.id], e.id] for e in mdl.elms],
+        "shell_edges": shell_edge_pairs(mdl, index),
         # float32 little-endian, (steps + 1, nodes, 3): displacements in m
         "frames_b64": _b64(res.disps[:, :, 0:3]),
         "springs": springs,

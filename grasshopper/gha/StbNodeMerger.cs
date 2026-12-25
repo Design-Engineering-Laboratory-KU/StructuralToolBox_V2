@@ -153,6 +153,13 @@ namespace StbGrasshopper
                         parts[3] = RemapField(parts[3], idMap);
                     }
                     break;
+                case "SHEL":
+                    // SHEL, ID, PSEC, N1, N2, N3, N4
+                    for (var i = 3; i < parts.Length && i <= 6; i++)
+                    {
+                        parts[i] = RemapField(parts[i], idMap);
+                    }
+                    break;
                 case "CONS":
                 case "PLOD":
                     if (parts.Length >= 2)
