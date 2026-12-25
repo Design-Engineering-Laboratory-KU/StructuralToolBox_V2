@@ -2443,3 +2443,9 @@ LNME,      0,    1,         DL
 # --- PROJECT LNME (auto) ---
 LNME,      1,    3,      LL(E)
 # --- END PROJECT LNME (auto) ---
+LNME,      2,    6,        EX+
+LNME,      3,    6,        EY+
+LNME,      4,    5,        WX+
+LNME,      5,    5,        WX-
+LNME,      6,    5,        WY+
+LNME,      7,    5,        WY-
